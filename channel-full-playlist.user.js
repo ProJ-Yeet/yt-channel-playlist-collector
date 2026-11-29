@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         YouTube Channel Playlist Collector
 // @namespace    ycfp
-// @version      3.62.0
+// @version      3.64.0
 // @description  Adds a "Collect All" button on YouTube channels: gathers every upload + the "- Topic" channel's releases, skips videos already in your configured playlists, dedupes by title+duration, and adds the rest into an EXISTING playlist of your choice (or a new one). Also lets you copy any playlist into another.
 // @match        https://www.youtube.com/*
 // @match        https://*.youtube.com/*
@@ -1437,6 +1437,32 @@
     };
   }
 
+  // A playlist read sometimes hands over a live video as a "[Deleted video]"
+  // row (no title, channel or duration), and an import of such a read saved
+  // that placeholder as the song's title. Each auto-sync asks the player
+  // for the real details of up to 20 such songs (once per page load each);
+  // ones that are really gone stay as they are for the dead-song check.
+  const LIB_PLACEHOLDER_RE = /^\[(deleted|private) video\]$/i;
+  const libRepairTried = new Set();
+  async function libRepairTitles() {
+    await libLoad();
+    const ids = [...lib.videos].filter(([id, r]) => !r.z && !libRepairTried.has(id)
+      && (!r.t || LIB_PLACEHOLDER_RE.test(r.t))).map(([id]) => id).slice(0, 20);
+    const fixed = [];
+    for (const id of ids) {
+      libRepairTried.add(id);
+      let det;
+      try { det = await libVideoDetails(id); } catch (e) { continue; }
+      if (!det.t || LIB_PLACEHOLDER_RE.test(det.t)) continue;
+      const r = lib.videos.get(id);
+      Object.assign(r, det, { f: libAutoFlairs(r.f, det.d), u: Date.now() });
+      fixed.push(id);
+      await sleep(400);
+    }
+    if (fixed.length) { await libPutVideos(fixed); await libSaveMeta(); }
+    return fixed.length;
+  }
+
   // Library playlists hold songs you already have, so collects must skip
   // them and the playlist pickers should tick them by default.
   function libRememberPlaylists(ids) {
@@ -1689,6 +1715,8 @@
       if (!ping.signedIn) return;
       const n = await libSyncPending(() => {}, null, 300);
       if (n) libToast(`🗂 Music library: moved ${n} song${n === 1 ? '' : 's'} into their rating's playlist.`);
+      const named = await libRepairTitles();
+      if (named) libToast(`🗂 Music library: ${named} song${named === 1 ? '' : 's'} saved as "[Deleted video]" got their real title back.`);
       const dead = [...await libHandleReports(), ...await libHealthTick()];
       if (dead.length) {
         const names = dead.slice(0, 3).map((d) => `"${(lib.videos.get(d.id) || {}).t || d.id}"`).join(', ');
@@ -11369,6 +11397,25 @@
       if (collapse) float.insertBefore(b, collapse); else float.append(b);
     }
   }
+
+  // Shorts loop forever by default. Instead, when the playing Short reaches
+  // its last half second, move on to the next one (once per Short). Media
+  // events don't bubble, hence the capture-phase listener on document.
+  let shortsAdvancedFor = '';
+  function shortsAutoAdvance(e) {
+    const v = e.target;
+    if (!(v instanceof HTMLVideoElement) || (v.paused && e.type !== 'ended')) return;
+    if (!location.pathname.startsWith('/shorts/')) return;
+    if (!(v.duration > 1) || v.currentTime < v.duration - 0.5) return;
+    if (shortsAdvancedFor === location.pathname) return;
+    shortsAdvancedFor = location.pathname;
+    v.loop = false;
+    const next = document.querySelector('#navigation-button-down button');
+    if (next) next.click();
+    else document.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', code: 'ArrowDown', keyCode: 40, bubbles: true }));
+  }
+  document.addEventListener('timeupdate', shortsAutoAdvance, true);
+  document.addEventListener('ended', shortsAutoAdvance, true);
 
   // Nothing starts until the disk store is loaded (a fraction of a second):
   // every button, timer and listener below reads the ledger, the unlinks or

@@ -2,6 +2,14 @@
 
 Version-by-version notes for the YouTube Channel Playlist Collector. The overview is in [README.md](README.md).
 
+## v3.64.0
+
+Music library: songs saved with the title "[Deleted video]" (YouTube sometimes lists a live video that way when a playlist is read, and the import kept it) get their real title, channel and length back. Each auto-sync fixes up to 20 of them from the player; songs that really are gone are left to the dead-song check.
+
+## v3.63.0
+
+Shorts no longer loop: when a Short reaches its end, the player moves on to the next one (the ↓ "Next video" button, or the Down arrow key if that button isn't there).
+
 ## v3.61.0
 
 Reports from website visitors: when someone's browser sees a library video as dead (a blank thumbnail, or the player refuses it), the website files a report. Each auto-sync reads the reports, checks every reported song from your own country and only then removes and records it; reports for songs that still play here are just cleared. Needs Library Bridge 1.1.0 (getReports / clearReports).
