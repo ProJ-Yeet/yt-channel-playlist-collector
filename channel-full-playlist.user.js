@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         YouTube Channel Playlist Collector
 // @namespace    ycfp
-// @version      3.64.0
+// @version      3.65.0
 // @description  Adds a "Collect All" button on YouTube channels: gathers every upload + the "- Topic" channel's releases, skips videos already in your configured playlists, dedupes by title+duration, and adds the rest into an EXISTING playlist of your choice (or a new one). Also lets you copy any playlist into another.
 // @match        https://www.youtube.com/*
 // @match        https://*.youtube.com/*
@@ -1620,6 +1620,7 @@
     if (!rec) rec = { ...(await libVideoDetails(videoId)), c: 'song', s: 3, f: '', x: Date.now() };
     const next = { ...rec, ...patch };
     delete next.z; // rated again, so it plays: no longer dead
+    delete next.del; // rated on YouTube after a delete on the website: it stays
     next.f = libAutoFlairs(next.f, next.d);
     const key = libBucketKey(next);
     const plMap = libPlToBucket();
@@ -1647,6 +1648,36 @@
     return { key, home, leftCurrent };
   }
 
+  // Songs deleted on the website (v.del): take each out of its playlist,
+  // then drop its record. One whose playlist refuses stays for next time.
+  async function libSyncDeletes(log = () => {}, guard = null) {
+    await libLoad(true);
+    const byPl = new Map();
+    for (const [id, v] of lib.videos) {
+      if (!v.del) continue;
+      const p = v.z ? '' : v.p || ''; // a dead song is out of its playlist already
+      if (!byPl.has(p)) byPl.set(p, []);
+      byPl.get(p).push(id);
+    }
+    const dropped = [];
+    for (const [p, ids] of byPl) {
+      if (guard) guard();
+      if (p) {
+        try { await libRemoveMany(p, ids, null, 'library'); } catch (e) {
+          log(`⚠ Could not take ${ids.length} deleted song${ids.length === 1 ? '' : 's'} out of ${libPlaylistName(p)} (${e.message || e}); trying again next sync.`);
+          continue;
+        }
+      }
+      dropped.push(...ids);
+    }
+    if (!dropped.length) return 0;
+    await libBridge('deleteVideos', { items: dropped.map((id) => ({ id, chunk: libChunkId(libChunkOf(id)) })) });
+    for (const id of dropped) lib.videos.delete(id);
+    await libSaveMeta(); // playlist counts
+    log(`Library: ${dropped.length} song${dropped.length === 1 ? '' : 's'} deleted on the website, taken off YouTube.`);
+    return dropped.length;
+  }
+
   // Ratings changed on the website: move those songs into their new
   // combination's playlist (and out of the old one).
   async function libSyncPending(log = () => {}, guard = null, max = Infinity) {
@@ -1654,7 +1685,7 @@
     const plMap = libPlToBucket();
     const groups = new Map();
     for (const [id, v] of lib.videos) {
-      if (v.z) continue; // dead: kept on record only
+      if (v.z || v.del) continue; // dead: kept on record only; deleted: libSyncDeletes
       const key = libBucketKey(v);
       if (v.p && plMap.get(v.p) === key) continue;
       if (!groups.has(key)) groups.set(key, []);
@@ -1713,6 +1744,8 @@
       localStorage.setItem('ycfp-lib-sync', String(Date.now()));
       const ping = await libBridge('ping', {}, 4000);
       if (!ping.signedIn) return;
+      const gone = await libSyncDeletes();
+      if (gone) libToast(`🗂 Music library: ${gone} song${gone === 1 ? '' : 's'} deleted on the website, taken out of their YouTube playlist.`);
       const n = await libSyncPending(() => {}, null, 300);
       if (n) libToast(`🗂 Music library: moved ${n} song${n === 1 ? '' : 's'} into their rating's playlist.`);
       const named = await libRepairTitles();
@@ -1824,6 +1857,7 @@
     let pending = 0;
     let deadN = 0;
     for (const v of lib.videos.values()) {
+      if (v.del) { pending++; continue; }
       if (v.z) { deadN++; continue; }
       if (!v.p || plMap.get(v.p) !== libBucketKey(v)) pending++;
     }
@@ -1843,7 +1877,11 @@
     syncBtn.disabled = !pending || !ping.signedIn;
     syncBtn.addEventListener('click', async () => {
       syncBtn.disabled = true;
-      try { const n = await libSyncPending(ui.log, ui.guard); ui.log(`✓ Moved ${n} songs.`); } catch (e) { ui.log(`⚠ ${e.message || e}`); }
+      try {
+        const gone = await libSyncDeletes(ui.log, ui.guard);
+        const n = await libSyncPending(ui.log, ui.guard);
+        ui.log(`✓ Moved ${n} songs${gone ? `, deleted ${gone}` : ''}.`);
+      } catch (e) { ui.log(`⚠ ${e.message || e}`); }
     });
     const importBtn = el('button', { class: 'ycfp-btn ycfp-secondary' }, '⇩ Import my playlists…');
     importBtn.disabled = !ping.signedIn;
@@ -9409,6 +9447,7 @@
     channel: '🚫 Remove a channel',
     shorts: '✂ Remove Shorts',
     dead: '🪦 Dead-video cleanup',
+    library: '🗂 Deleted on the library website',
     unavail: '⊘ Move unavailable',
     detected: 'In YouTube (noticed later)',
   };

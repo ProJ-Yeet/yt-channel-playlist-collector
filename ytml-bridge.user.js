@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         YCFP Library Bridge
 // @namespace    ycfp
-// @version      1.1.0
+// @version      1.2.0
 // @description  Companion for the YouTube Channel Playlist Collector: reads and writes the Music Library database (Firestore) for it. Picks up your sign-in from the Music Library website, so ratings you set on YouTube show up there in real time.
 // @match        https://www.youtube.com/*
 // @match        https://proj-yeet.github.io/yt-music-library/*
@@ -33,7 +33,7 @@
 (function () {
   'use strict';
 
-  const VERSION = '1.1.0';
+  const VERSION = '1.2.0';
   const API_KEY = 'AIzaSyABlyOUW567MA3tGLzuHnQFYvDRXBUkVn0';
   const PROJECT = 'yt-music-library-794e4';
   const DOCS = `projects/${PROJECT}/databases/(default)/documents`;
@@ -225,6 +225,30 @@
       }
       await commit(writes);
       return { written: (items || []).length };
+    },
+
+    // items: [{ chunk: 'c07', id }] — removes those videos' records (in the
+    // update mask without a value = deleted).
+    async deleteVideos({ items }) {
+      const byChunk = new Map();
+      for (const it of items || []) {
+        if (!VALID_DOC.test(it.chunk) || it.chunk === 'meta' || !/^[\w-]{11}$/.test(it.id)) {
+          throw new Error(`bad item ${it.chunk}/${it.id}`);
+        }
+        if (!byChunk.has(it.chunk)) byChunk.set(it.chunk, []);
+        byChunk.get(it.chunk).push(it.id);
+      }
+      const writes = [];
+      for (const [chunk, ids] of byChunk) {
+        for (let i = 0; i < ids.length; i += 2000) {
+          writes.push({
+            update: { name: docName(chunk), fields: {} },
+            updateMask: { fieldPaths: ids.slice(i, i + 2000).map((id) => `v.${seg(id)}`) },
+          });
+        }
+      }
+      await commit(writes);
+      return { deleted: (items || []).length };
     },
 
     // Top-level meta fields only (ownerUid is never touched from here).

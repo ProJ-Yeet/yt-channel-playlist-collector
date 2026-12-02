@@ -47,6 +47,7 @@ function harness({ videos = {}, buckets = {}, failAddTo = null, extra = {} } = {
     if (op === 'getAll') return JSON.parse(JSON.stringify(db));
     if (op === 'setMeta') { Object.assign(db.meta, JSON.parse(JSON.stringify(args.fields))); return {}; }
     if (op === 'putVideos') { for (const it of args.items) db.chunks[Number(it.chunk.slice(1))][it.id] = JSON.parse(JSON.stringify(it.rec)); return {}; }
+    if (op === 'deleteVideos') { for (const it of args.items) delete db.chunks[Number(it.chunk.slice(1))][it.id]; return {}; }
     throw new Error('op ' + op);
   };`, ctx);
   const rec = (id) => {
@@ -211,4 +212,30 @@ test('visitor reports are checked from here before anything is removed', async (
   assert.equal(h.rec('aaaaaaaaaa5').z, undefined);
   assert.deepEqual(h.calls.filter((c) => c[0] === 'remove').map((c) => c[2]), ['aaaaaaaaaa1']);
   assert.deepEqual([...cleared].sort(), ['aaaaaaaaaa1', 'aaaaaaaaaa5', 'zzzzzzzzzzz']);
+});
+
+test('songs deleted on the website leave their playlist, then the library', async () => {
+  const h = harness({
+    buckets: SONGS,
+    videos: {
+      f1fffffffff: { t: 'a', d: 100, c: 'song', s: 4, f: '', p: 'PL_S3', del: 1 },
+      f2fffffffff: { t: 'b', d: 100, c: 'song', s: 4, f: '', p: 'PL_S1', z: { at: 1 }, del: 1 }, // dead: no playlist call
+      f3fffffffff: { t: 'c', d: 100, c: 'song', s: 4, f: '', p: 'PL_S3' },
+    },
+  });
+  assert.equal(await h.run('libSyncDeletes()'), 2);
+  assert.deepEqual(h.calls.filter((c) => c[0] !== 'journal'), [['remove', 'PL_S3', 'f1fffffffff']]);
+  assert.deepEqual(h.calls.find((c) => c[0] === 'journal'), ['journal', 'f1fffffffff@PL_S3', 'library', null]);
+  assert.equal(h.rec('f1fffffffff'), null);
+  assert.equal(h.rec('f2fffffffff'), null);
+  assert.ok(h.rec('f3fffffffff'));
+  assert.equal(h.db.meta.buckets['4-song'][1].n, 103);
+  // Nothing left for the move step either.
+  assert.equal(await h.run('libSyncPending()'), 0);
+});
+
+test('a deleted song rated again on YouTube stays in the library', async () => {
+  const h = harness({ buckets: SONGS, videos: { g1ggggggggg: { t: 'a', a: 'b', d: 100, c: 'song', s: 4, f: '', p: 'PL_S3', del: 1 } } });
+  await h.run(`libFile('g1ggggggggg', { s: 4 }, {})`);
+  assert.equal(h.rec('g1ggggggggg').del, undefined);
 });

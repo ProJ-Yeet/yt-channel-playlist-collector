@@ -2,6 +2,10 @@
 
 Version-by-version notes for the YouTube Channel Playlist Collector. The overview is in [README.md](README.md).
 
+## v3.65.0
+
+Music library: songs deleted on the website (🗑) are taken out of their YouTube playlist on the next auto-sync (or 🗂 Library → Move the waiting now), then dropped from the library. They show in 📜 History as "🗂 Deleted on the library website". A song you rate again on YouTube before that stays. Needs Library Bridge 1.2.0 (deleteVideos).
+
 ## v3.64.0
 
 Music library: songs saved with the title "[Deleted video]" (YouTube sometimes lists a live video that way when a playlist is read, and the import kept it) get their real title, channel and length back. Each auto-sync fixes up to 20 of them from the player; songs that really are gone are left to the dead-song check.
