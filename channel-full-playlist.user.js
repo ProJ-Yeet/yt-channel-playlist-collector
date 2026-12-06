@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         YouTube Channel Playlist Collector
 // @namespace    ycfp
-// @version      3.66.0
+// @version      3.67.0
 // @description  Adds a "Collect All" button on YouTube channels: gathers every upload + the "- Topic" channel's releases, skips videos already in your configured playlists, dedupes by title+duration, and adds the rest into an EXISTING playlist of your choice (or a new one). Also lets you copy any playlist into another.
 // @match        https://www.youtube.com/*
 // @match        https://*.youtube.com/*
@@ -1267,6 +1267,11 @@
   ];
   const LIB_CAT_NAME = Object.fromEntries(LIB_CATS.map(([id, name]) => [id, name]));
   const LIB_FLAIRS = [['L', 'Long'], ['S', 'Secondary']];
+  // Staging playlists the website plays for review (key, name, playlist id).
+  // Their songs are published to library/meta.stage; rating one on the website
+  // adds it to the library with p = this playlist, so the next sync files it
+  // into its rating's playlist and takes it out of here.
+  const LIB_STAGE = [['rep', 'Replacements', 'PLN4hsx6eibfo'], ['batch', 'New batch', 'PLXFF7ObRPc2Q']];
 
   // Your existing playlists → rating (title, stars, category, flairs).
   const LIB_IMPORT_MAP = [
@@ -1729,6 +1734,30 @@
     return done;
   }
 
+  // Publish the staging playlists' songs (not yet in the library) for the website.
+  async function libPublishStage(log = () => {}, guard = null) {
+    await libLoad();
+    const stage = {};
+    for (const [key, name, id] of LIB_STAGE) {
+      if (guard) guard();
+      const vids = await fetchPlaylistVideos(id, name, log, guard || (() => {}), { quiet: true });
+      const seen = new Set();
+      const items = [];
+      for (const v of vids) {
+        if (!v.id || seen.has(v.id) || deadKind(v)) continue;
+        seen.add(v.id);
+        const rec = lib.videos.get(v.id);
+        if (rec && !rec.z && !rec.del) continue; // already rated
+        items.push({ id: v.id, t: v.title || '', a: v.channel || '', d: v.seconds || 0 });
+        if (items.length >= 1500) break;
+      }
+      stage[key] = { pl: id, name, items, at: Date.now() };
+      log(`${name}: ${items.length} song${items.length === 1 ? '' : 's'} to review.`);
+    }
+    await libBridge('setMeta', { fields: { stage } });
+    return stage;
+  }
+
   function libToast(msg) {
     let n = document.getElementById('ycfp-lib-toast');
     if (!n) {
@@ -1753,6 +1782,7 @@
       if (gone) libToast(`🗂 Music library: ${gone} song${gone === 1 ? '' : 's'} deleted on the website, taken out of their YouTube playlist.`);
       const n = await libSyncPending(() => {}, null, 300);
       if (n) libToast(`🗂 Music library: moved ${n} song${n === 1 ? '' : 's'} into their rating's playlist.`);
+      try { await libPublishStage(); } catch (e) { console.warn('[YCFP] library: could not publish review playlists', e); }
       const named = await libRepairTitles();
       if (named) libToast(`🗂 Music library: ${named} song${named === 1 ? '' : 's'} saved as "[Deleted video]" got their real title back.`);
       const dead = [...await libHandleReports(), ...await libHealthTick()];
@@ -1888,6 +1918,13 @@
         ui.log(`✓ Moved ${n} songs${gone ? `, deleted ${gone}` : ''}.`);
       } catch (e) { ui.log(`⚠ ${e.message || e}`); }
     });
+    const stageBtn = el('button', { class: 'ycfp-btn ycfp-secondary', title: 'Send the Replacements and New batch playlists to the website, where ♻ / 🆕 play them for review' }, '📥 Refresh review playlists');
+    stageBtn.disabled = !ping.signedIn;
+    stageBtn.addEventListener('click', async () => {
+      stageBtn.disabled = true;
+      try { await libPublishStage(ui.log, ui.guard); ui.log('✓ Review playlists are up to date on the website.'); } catch (e) { ui.log(`⚠ ${e.message || e}`); }
+      stageBtn.disabled = false;
+    });
     const importBtn = el('button', { class: 'ycfp-btn ycfp-secondary' }, '⇩ Import my playlists…');
     importBtn.disabled = !ping.signedIn;
     importBtn.addEventListener('click', () => { importBtn.disabled = true; libImport(ui).catch((e) => ui.log(`⚠ ${e.message || e}`)); });
@@ -1915,7 +1952,7 @@
       el('div', { class: 'ycfp-row' }, el('a', { href: LIB_SITE, target: '_blank' }, 'Open the Music Library website ↗')),
       el('label', { class: 'ycfp-check' }, autoBox, ' Move songs rated on the website automatically while YouTube is open (and look over one playlist for dead songs each time)'),
       el('label', { class: 'ycfp-check' }, oldBox, ' Also show the old quick-move buttons next to the rating strip'),
-      el('div', { class: 'ycfp-row' }, syncBtn, deadBtn, importBtn),
+      el('div', { class: 'ycfp-row' }, syncBtn, stageBtn, deadBtn, importBtn),
     );
   }
 

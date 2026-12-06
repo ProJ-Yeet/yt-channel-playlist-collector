@@ -2,6 +2,10 @@
 
 Version-by-version notes for the YouTube Channel Playlist Collector. The overview is in [README.md](README.md).
 
+## v3.67.0
+
+Music library: the **Replacements** and **New batch** playlists are sent to the website on every auto-sync (or 🗂 Library → 📥 Refresh review playlists). The website's ♻ / 🆕 buttons play them for review; a song you rate there joins the library, and the next sync files it into its rating's playlist and takes it out of the review playlist.
+
 ## v3.66.0
 
 Music library: new categories **Soft** (soothing songs without a beat) and **Vocaloid** (Vocaloid originals/covers) on the rating strip; **Pop** is no longer a category (it's a tag on the website now, and it doesn't pick a playlist). Hovering a category letter shows what it means.
