@@ -2,6 +2,10 @@
 
 Version-by-version notes for the YouTube Channel Playlist Collector. The overview is in [README.md](README.md).
 
+## v3.66.0
+
+Music library: new categories **Soft** (soothing songs without a beat) and **Vocaloid** (Vocaloid originals/covers) on the rating strip; **Pop** is no longer a category (it's a tag on the website now, and it doesn't pick a playlist). Hovering a category letter shows what it means.
+
 ## v3.65.0
 
 Music library: songs deleted on the website (🗑) are taken out of their YouTube playlist on the next auto-sync (or 🗂 Library → Move the waiting now), then dropped from the library. They show in 📜 History as "🗂 Deleted on the library website". A song you rate again on YouTube before that stays. Needs Library Bridge 1.2.0 (deleteVideos).

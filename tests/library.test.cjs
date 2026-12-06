@@ -71,7 +71,7 @@ test('bucket names and next playlist names', () => {
   assert.equal(h.run(`libBucketName('3-relax-L')`), '3★ Relax · Long');
   assert.equal(h.run(`libNextName('4-song', [{ name: 'Songs 3' }])`), 'Songs 4');
   assert.equal(h.run(`libNextName('3-epic', [{ name: 'Epic' }])`), 'Epic 2');
-  assert.equal(h.run(`libNextName('4-pop-L', [])`), '4★ Pop · Long');
+  assert.equal(h.run(`libNextName('4-soft-L', [])`), '4★ Soft · Long');
 });
 
 test('rating a new song files it into its combination and leaves the current playlist', async () => {

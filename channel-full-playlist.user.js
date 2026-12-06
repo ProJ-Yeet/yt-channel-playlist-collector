@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         YouTube Channel Playlist Collector
 // @namespace    ycfp
-// @version      3.65.0
+// @version      3.66.0
 // @description  Adds a "Collect All" button on YouTube channels: gathers every upload + the "- Topic" channel's releases, skips videos already in your configured playlists, dedupes by title+duration, and adds the rest into an EXISTING playlist of your choice (or a new one). Also lets you copy any playlist into another.
 // @match        https://www.youtube.com/*
 // @match        https://*.youtube.com/*
@@ -1255,10 +1255,15 @@
   const LIB_BRIDGE_URL = 'https://github.com/ProJ-Yeet/yt-channel-playlist-collector#music-library';
   const LIB_CHUNKS = 32;
   const LIB_LONG_SEC = 15 * 60;
+  // [id, name, letter, description]. Pop is a tag on the site now (v.g), not a category.
   const LIB_CATS = [
-    ['song', 'Song', 'S'], ['music', 'Music', 'M'], ['relax', 'Relax', 'R'], ['lofi', 'Lofi', 'Lo'], ['slow', 'Slow', 'Sl'],
-    ['electric', 'Electric', 'E'], ['classical', 'Classical', 'C'], ['pop', 'Pop', 'P'], ['rock', 'Rock', 'Ro'],
-    ['epic', 'Epic', 'Ep'], ['minecraft', 'Minecraft', 'Mc'], ['hololive', 'Hololive', 'H'],
+    ['song', 'Song', 'S', 'Normal songs'], ['slow', 'Slow', 'Sl', 'Slow tempo songs'],
+    ['soft', 'Soft', 'So', 'Soothing songs without a beat'],
+    ['music', 'Music', 'M', 'Instrumental'], ['relax', 'Relax', 'R', 'Instrumental BGM'],
+    ['lofi', 'Lofi', 'Lo', 'Instrumental BGM with beats'], ['electric', 'Electric', 'E', 'EDM'], ['epic', 'Epic', 'Ep', 'Epic music'],
+    ['minecraft', 'Minecraft', 'Mc', 'Minecraft parodies'], ['hololive', 'Hololive', 'H', 'Hololive (any VTuber) originals/covers'],
+    ['vocaloid', 'Vocaloid', 'V', 'Vocaloid originals/covers'], ['classical', 'Classical', 'C', 'Classical music'],
+    ['rock', 'Rock', 'Ro', 'Heavy electric guitars'],
   ];
   const LIB_CAT_NAME = Object.fromEntries(LIB_CATS.map(([id, name]) => [id, name]));
   const LIB_FLAIRS = [['L', 'Long'], ['S', 'Secondary']];
@@ -1267,7 +1272,7 @@
   const LIB_IMPORT_MAP = [
     ['Best Songs', 5, 'song', ''],
     ['Songs', 4, 'song', ''], ['Songs 2', 4, 'song', ''], ['Songs 3', 4, 'song', ''],
-    ['Pop Songs', 4, 'pop', ''], ['Classical', 4, 'classical', ''], ['Good Minecraft Songs', 4, 'minecraft', ''],
+    ['Pop Songs', 4, 'song', ''], ['Classical', 4, 'classical', ''], ['Good Minecraft Songs', 4, 'minecraft', ''],
     ['Relaxing Music', 3, 'relax', ''], ['Slow', 3, 'slow', ''], ['Epic', 3, 'epic', ''],
     ['Secondary', 3, 'song', 'S'], ['Songs Long', 3, 'song', 'L'], ['Relaxing Long', 3, 'relax', 'L'],
     ['Soft songs', 2, 'song', ''], ['Electric', 2, 'electric', ''],
@@ -1788,8 +1793,8 @@
       paint();
     };
     const recOf = () => lib.videos && lib.videos.get(videoId);
-    const cats = LIB_CATS.map(([id, name, short]) => {
-      const b = shield(el('button', { class: 'ycfp-rate-cat', 'data-c': id, title: name }, short));
+    const cats = LIB_CATS.map(([id, name, short, hint]) => {
+      const b = shield(el('button', { class: 'ycfp-rate-cat', 'data-c': id, title: `${name}: ${hint}` }, short));
       b.addEventListener('click', run(async () => {
         await libLoad();
         if (!recOf()) { pendingCat = id; return null; } // pick stars next
@@ -5155,7 +5160,8 @@
     .ycfp-rate .ycfp-rate-cat[data-c="slow"] { --ycfp-c: #8a62d6; }
     .ycfp-rate .ycfp-rate-cat[data-c="electric"] { --ycfp-c: #0ea5c6; }
     .ycfp-rate .ycfp-rate-cat[data-c="classical"] { --ycfp-c: #a07a2c; }
-    .ycfp-rate .ycfp-rate-cat[data-c="pop"] { --ycfp-c: #e0569b; }
+    .ycfp-rate .ycfp-rate-cat[data-c="soft"] { --ycfp-c: #c77dba; }
+    .ycfp-rate .ycfp-rate-cat[data-c="vocaloid"] { --ycfp-c: #22b5a8; }
     .ycfp-rate .ycfp-rate-cat[data-c="rock"] { --ycfp-c: #c4452b; }
     .ycfp-rate .ycfp-rate-cat[data-c="epic"] { --ycfp-c: #b8401f; }
     .ycfp-rate .ycfp-rate-cat[data-c="minecraft"] { --ycfp-c: #4f9a32; }
