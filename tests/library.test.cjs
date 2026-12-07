@@ -34,7 +34,7 @@ function harness({ videos = {}, buckets = {}, failAddTo = null, extra = {} } = {
     },
     window: { addEventListener() {}, removeEventListener() {}, postMessage() {} },
     location: { origin: 'https://www.youtube.com' },
-    setTimeout, clearTimeout, Date, Map, Set, Promise, Object, Array, String, Number, Math, JSON,
+    setTimeout, clearTimeout, setInterval, clearInterval, Date, Map, Set, Promise, Object, Array, String, Number, Math, JSON,
     ...extra,
   });
   vm.runInContext(section, ctx);

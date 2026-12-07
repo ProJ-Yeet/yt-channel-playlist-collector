@@ -2,6 +2,10 @@
 
 Version-by-version notes for the YouTube Channel Playlist Collector. The overview is in [README.md](README.md).
 
+## v3.67.2
+
+Music library: only one move runs at a time across all YouTube tabs. A background auto-sync and a "Move the N waiting now" click used to run together, and each made its own copy of the new playlist (two "4★ Soft" with the same songs). The second one now stops with "Another YouTube tab is moving library songs right now".
+
 ## v3.67.1
 
 Music library: when YouTube answers a move's "remove from the old playlist" step with an error (like HTTP 409), the script now looks at the old playlist before reporting a failure. It often did the removal anyway; songs really still there get one more try. The final "Moved N songs" only counts songs that actually left their old playlist.

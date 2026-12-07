@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         YouTube Channel Playlist Collector
 // @namespace    ycfp
-// @version      3.67.1
+// @version      3.67.2
 // @description  Adds a "Collect All" button on YouTube channels: gathers every upload + the "- Topic" channel's releases, skips videos already in your configured playlists, dedupes by title+duration, and adds the rest into an EXISTING playlist of your choice (or a new one). Also lets you copy any playlist into another.
 // @match        https://www.youtube.com/*
 // @match        https://*.youtube.com/*
@@ -1660,7 +1660,10 @@
 
   // Songs deleted on the website (v.del): take each out of its playlist,
   // then drop its record. One whose playlist refuses stays for next time.
-  async function libSyncDeletes(log = () => {}, guard = null) {
+  function libSyncDeletes(log = () => {}, guard = null) {
+    return libLocked(() => libSyncDeletesRun(log, guard));
+  }
+  async function libSyncDeletesRun(log, guard) {
     await libLoad(true);
     const byPl = new Map();
     for (const [id, v] of lib.videos) {
@@ -1690,7 +1693,30 @@
 
   // Ratings changed on the website: move those songs into their new
   // combination's playlist (and out of the old one).
-  async function libSyncPending(log = () => {}, guard = null, max = Infinity) {
+  // One library move at a time across every YouTube tab: an auto-sync and a
+  // "Move the N waiting now" click running together each made their own
+  // "4★ Soft" with the same 144 songs. The holder refreshes the stamp every
+  // 30 s, so a tab closed mid-run frees it within 2 minutes.
+  const LIB_LOCK = 'ycfp-lib-busy';
+  async function libLocked(fn) {
+    const read = () => { try { return JSON.parse(localStorage.getItem(LIB_LOCK) || 'null'); } catch (e) { return null; } };
+    const cur = read();
+    if (cur && Date.now() - cur.t < 120000) throw new Error('Another YouTube tab is moving library songs right now; try again when it is done.');
+    const me = Math.random().toString(36).slice(2);
+    const stamp = () => { try { localStorage.setItem(LIB_LOCK, JSON.stringify({ id: me, t: Date.now() })); } catch (e) { /* no storage */ } };
+    stamp();
+    const beat = setInterval(stamp, 30000);
+    try { return await fn(); } finally {
+      clearInterval(beat);
+      const c = read();
+      if (c && c.id === me) try { localStorage.removeItem(LIB_LOCK); } catch (e) { /* no storage */ }
+    }
+  }
+
+  function libSyncPending(log = () => {}, guard = null, max = Infinity) {
+    return libLocked(() => libSyncPendingRun(log, guard, max));
+  }
+  async function libSyncPendingRun(log, guard, max) {
     await libLoad(true);
     const plMap = libPlToBucket();
     const groups = new Map();
