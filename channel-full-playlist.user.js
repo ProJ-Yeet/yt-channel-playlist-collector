@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         YouTube Channel Playlist Collector
 // @namespace    ycfp
-// @version      3.67.0
+// @version      3.67.1
 // @description  Adds a "Collect All" button on YouTube channels: gathers every upload + the "- Topic" channel's releases, skips videos already in your configured playlists, dedupes by title+duration, and adds the rest into an EXISTING playlist of your choice (or a new one). Also lets you copy any playlist into another.
 // @match        https://www.youtube.com/*
 // @match        https://*.youtube.com/*
@@ -1702,6 +1702,7 @@
       groups.get(key).push(id);
     }
     let done = 0;
+    let unmoved = 0; // added to the new playlist but still in the old one too
     for (const [key, all] of groups) {
       const ids = all.slice(0, Math.max(0, max - done));
       if (!ids.length) break;
@@ -1719,7 +1720,22 @@
       for (const { old, to, ids: rm } of byOld.values()) {
         if (guard) guard();
         try { await libRemoveMany(old, rm, { id: to, title: libPlaylistName(to) }); } catch (e) {
-          log(`⚠ Could not remove ${rm.length} from ${libPlaylistName(old)} (${e.message || e}); they stay there too.`);
+          // YouTube sometimes answers an edit with an error (409) after doing
+          // it anyway: look at the old playlist before calling it a failure,
+          // and try once more for the ones really still there.
+          const msg = e.message || e;
+          let left = rm;
+          try {
+            const still = new Set((await fetchPlaylistVideos(old, libPlaylistName(old), () => {}, guard)).map((v) => v.id));
+            left = rm.filter((id) => still.has(id));
+            if (left.length) await libRemoveMany(old, left, { id: to, title: libPlaylistName(to) }, 'move');
+            left = [];
+          } catch (e2) { /* left = the ones still there (or all, if the read failed) */ }
+          if (!left.length) log(`Removed ${rm.length} from ${libPlaylistName(old)} (YouTube first answered "${msg}", but checking shows they are gone).`);
+          else {
+            unmoved += left.length;
+            log(`⚠ Could not remove ${left.length} of ${rm.length} from ${libPlaylistName(old)} (${msg}); they are in both playlists for now.`);
+          }
         }
       }
       for (const id of ids) {
@@ -1731,6 +1747,7 @@
       await libSaveMeta();
       done += ids.length;
     }
+    libSyncPending.unmoved = unmoved;
     return done;
   }
 
@@ -1915,7 +1932,8 @@
       try {
         const gone = await libSyncDeletes(ui.log, ui.guard);
         const n = await libSyncPending(ui.log, ui.guard);
-        ui.log(`✓ Moved ${n} songs${gone ? `, deleted ${gone}` : ''}.`);
+        const stuck = libSyncPending.unmoved || 0;
+        ui.log(`${stuck ? '⚠' : '✓'} Moved ${n - stuck} songs${stuck ? ` (${stuck} more were added but are still in their old playlist too)` : ''}${gone ? `, deleted ${gone}` : ''}.`);
       } catch (e) { ui.log(`⚠ ${e.message || e}`); }
     });
     const stageBtn = el('button', { class: 'ycfp-btn ycfp-secondary', title: 'Send the Replacements and New batch playlists to the website, where ♻ / 🆕 play them for review' }, '📥 Refresh review playlists');

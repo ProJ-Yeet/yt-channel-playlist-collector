@@ -2,6 +2,10 @@
 
 Version-by-version notes for the YouTube Channel Playlist Collector. The overview is in [README.md](README.md).
 
+## v3.67.1
+
+Music library: when YouTube answers a move's "remove from the old playlist" step with an error (like HTTP 409), the script now looks at the old playlist before reporting a failure. It often did the removal anyway; songs really still there get one more try. The final "Moved N songs" only counts songs that actually left their old playlist.
+
 ## v3.67.0
 
 Music library: the **Replacements** and **New batch** playlists are sent to the website on every auto-sync (or 🗂 Library → 📥 Refresh review playlists). The website's ♻ / 🆕 buttons play them for review; a song you rate there joins the library, and the next sync files it into its rating's playlist and takes it out of the review playlist.
