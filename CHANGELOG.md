@@ -2,6 +2,10 @@
 
 Version-by-version notes for the YouTube Channel Playlist Collector. The overview is in [README.md](README.md).
 
+## v3.67.3
+
+Music library: a leftover copy of a rating playlist (same name, no songs filed under it, e.g. the second "4★ Soft" made by two runs at once) is dropped from the website's playlist list on the next sync, so new songs go into the playlist the library actually uses.
+
 ## v3.67.2
 
 Music library: only one move runs at a time across all YouTube tabs. A background auto-sync and a "Move the N waiting now" click used to run together, and each made its own copy of the new playlist (two "4★ Soft" with the same songs). The second one now stops with "Another YouTube tab is moving library songs right now".

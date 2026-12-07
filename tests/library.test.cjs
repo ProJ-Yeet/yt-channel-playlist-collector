@@ -139,6 +139,17 @@ test('songs rated on the website are moved in batches', async () => {
   assert.equal(h.rec('e3eeeeeeeee').p, 'PL_S3');
 });
 
+test('an unused same-name copy is dropped from the playlist chain', async () => {
+  const h = harness({
+    buckets: { '4-soft': [{ id: 'PL_REAL', name: '4★ Soft', n: 2 }, { id: 'PL_COPY', name: '4★ Soft', n: 2 }, { id: 'PL_SOFT2', name: '4★ Soft 2', n: 0 }] },
+    videos: { f1fffffffff: { t: 'a', d: 100, c: 'soft', s: 4, f: '', p: 'PL_REAL' } },
+  });
+  const n = await h.run('libSyncPending()');
+  assert.equal(n, 0);
+  assert.deepEqual(h.db.meta.buckets['4-soft'].map((p) => p.id), ['PL_REAL', 'PL_SOFT2']);
+  assert.equal(h.rec('f1fffffffff').p, 'PL_REAL');
+});
+
 // Dead songs: a suspect is only removed when a logged-out player call says it
 // is really gone; then it leaves the playlist and stays on record with z.
 function deadHarness(players) {

@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         YouTube Channel Playlist Collector
 // @namespace    ycfp
-// @version      3.67.2
+// @version      3.67.3
 // @description  Adds a "Collect All" button on YouTube channels: gathers every upload + the "- Topic" channel's releases, skips videos already in your configured playlists, dedupes by title+duration, and adds the rest into an EXISTING playlist of your choice (or a new one). Also lets you copy any playlist into another.
 // @match        https://www.youtube.com/*
 // @match        https://*.youtube.com/*
@@ -1718,6 +1718,21 @@
   }
   async function libSyncPendingRun(log, guard, max) {
     await libLoad(true);
+    // Two runs at once (before the lock) each made a playlist of the same
+    // name; the copy no song is filed under is dropped from the chain, or new
+    // songs would go into it instead of the one the library uses.
+    const used = new Set([...lib.videos.values()].map((v) => v.p));
+    let pruned = 0;
+    for (const [key, chain] of Object.entries(lib.meta.buckets || {})) {
+      const names = new Set();
+      lib.meta.buckets[key] = (chain || []).filter((pl) => {
+        const dup = names.has(pl.name) && !used.has(pl.id);
+        names.add(pl.name);
+        if (dup) { pruned++; log(`Library: dropped the unused copy of "${pl.name}" (${pl.id}) from the playlist list.`); }
+        return !dup;
+      });
+    }
+    if (pruned) await libSaveMeta();
     const plMap = libPlToBucket();
     const groups = new Map();
     for (const [id, v] of lib.videos) {
