@@ -250,3 +250,88 @@ test('a deleted song rated again on YouTube stays in the library', async () => {
   await h.run(`libFile('g1ggggggggg', { s: 4 }, {})`);
   assert.equal(h.rec('g1ggggggggg').del, undefined);
 });
+
+// The rating strip on a tiny stand-in for the DOM.
+function stripHarness(opts) {
+  const errors = [];
+  const h = harness({ ...opts, extra: {
+    el: (tag, attrs = {}, ...kids) => {
+      const on = new Set(String(attrs.class || '').split(' '));
+      return { attrs, kids, classList: { contains: (c) => on.has(c), add: (c) => on.add(c), remove: (c) => on.delete(c), toggle: (c, v) => (v ? on.add(c) : on.delete(c)) },
+        on: {}, addEventListener(n, fn) { this.on[n] = fn; }, append(...k) { this.kids.push(...k); } };
+    },
+    markRowDone: (id) => h.calls.push(['rowDone', id]),
+    showQuickActionError: (m) => errors.push(m),
+  } });
+  h.run(source.slice(source.indexOf('  let libRateQueue'), source.indexOf('  // --- 🗂 dialog')));
+  const strip = (id, ctx) => {
+    h.ctx.__args = [id, ctx];
+    const wrap = h.run('buildRatingStrip(...__args)');
+    const buttons = wrap.kids.flatMap((row) => row.kids);
+    const find = (x) => buttons.find((b) => b.attrs['data-c'] === x || b.attrs.title === x);
+    return {
+      wrap,
+      click: (x) => find(x).on.click({ preventDefault() {}, stopPropagation() {} }),
+      on: (x) => find(x).classList.contains('ycfp-on'),
+    };
+  };
+  return { ...h, errors, strip, idle: () => h.run('libRateQueue') };
+}
+const RATED = { t: 'T', a: 'A', d: 200, c: 'song', s: 4, f: '', p: 'PL_4S' };
+const CHAINS = { '4-song': [{ id: 'PL_4S', name: '4S', n: 9 }], '4-music': [{ id: 'PL_4M', name: '4M', n: 9 }], '5-music-S': [{ id: 'PL_5MS', name: '5MS', n: 9 }] };
+
+test('strip: clicks during a save show at once, are queued and saved together', async () => {
+  const h = stripHarness({ videos: { aaaaaaaaaaa: RATED }, buckets: CHAINS });
+  await h.run('libLoad()');
+  const s = h.strip('aaaaaaaaaaa', { listId: 'PL_4S', canEdit: true });
+  s.click('music');
+  await Promise.resolve(); // the first save starts
+  s.click('5 stars');
+  s.click('Secondary');
+  assert.ok(s.on('music') && s.on('5 stars') && s.on('Secondary'));
+  await h.idle();
+  const { c, s: stars, f, p } = h.rec('aaaaaaaaaaa');
+  assert.deepEqual([c, stars, f, p], ['music', 5, 'S', 'PL_5MS']);
+  assert.deepEqual(h.calls.filter((x) => x[0] === 'add').map((x) => x[1]), ['PL_4M', 'PL_5MS']);
+  // Taken out of the playlist you are in only once.
+  assert.equal(h.calls.filter((x) => x[0] === 'removeCur').length, 1);
+  assert.deepEqual(h.errors, []);
+});
+
+test('strip: clicking back to the first rating really puts the song back', async () => {
+  const h = stripHarness({ videos: { aaaaaaaaaaa: RATED }, buckets: CHAINS });
+  await h.run('libLoad()');
+  const s = h.strip('aaaaaaaaaaa', { listId: 'PL_4S', canEdit: true });
+  s.click('music');
+  await h.idle();
+  s.click('song');
+  await h.idle();
+  assert.equal(h.rec('aaaaaaaaaaa').p, 'PL_4S');
+  assert.ok(h.calls.some((x) => x[0] === 'add' && x[1] === 'PL_4S'));
+});
+
+test('strip: a new song waits for stars after its category', async () => {
+  const h = stripHarness({ buckets: CHAINS });
+  await h.run('libLoad()');
+  const s = h.strip('bbbbbbbbbbb', {});
+  s.click('music');
+  await h.idle();
+  assert.equal(h.rec('bbbbbbbbbbb'), null);
+  assert.ok(s.on('music'));
+  s.click('4 stars');
+  await h.idle();
+  assert.deepEqual([h.rec('bbbbbbbbbbb').c, h.rec('bbbbbbbbbbb').s], ['music', 4]);
+});
+
+test('strip: a failed save shows the old rating again and does not block the next song', async () => {
+  const h = stripHarness({ videos: { aaaaaaaaaaa: RATED, ccccccccccc: { ...RATED } }, buckets: CHAINS, failAddTo: 'PL_4M' });
+  await h.run('libLoad()');
+  const a = h.strip('aaaaaaaaaaa', {});
+  const c = h.strip('ccccccccccc', {});
+  a.click('music');
+  c.click('5 stars');
+  await h.idle();
+  assert.equal(h.errors.length, 1);
+  assert.ok(a.on('song') && !a.on('music'));
+  assert.equal(h.rec('ccccccccccc').s, 5);
+});

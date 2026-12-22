@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         YouTube Channel Playlist Collector
 // @namespace    ycfp
-// @version      3.67.3
+// @version      3.67.4
 // @description  Adds a "Collect All" button on YouTube channels: gathers every upload + the "- Topic" channel's releases, skips videos already in your configured playlists, dedupes by title+duration, and adds the rest into an EXISTING playlist of your choice (or a new one). Also lets you copy any playlist into another.
 // @match        https://www.youtube.com/*
 // @match        https://*.youtube.com/*
@@ -1854,74 +1854,100 @@
     }
   }
 
-  // Rating strip: category letters on top, stars + flairs below.
+  // Clicks on the rating strips are saved one at a time, in order, across
+  // every strip: two moves at once could each make the same new playlist.
+  let libRateQueue = Promise.resolve();
+
+  // Rating strip: category letters on top, stars + flairs below. It stays
+  // clickable while a rating is being saved: clicks show at once and wait
+  // their turn; ones made on this strip while it waits are saved together.
   function buildRatingStrip(videoId, ctx, mini = false) {
     const wrap = el('div', { class: 'ycfp-rate' + (mini ? ' ycfp-rate-mini' : '') });
     const top = el('div', { class: 'ycfp-rate-row' });
     const bottom = el('div', { class: 'ycfp-rate-row' });
     wrap.append(top, bottom);
     let pendingCat = null;
-    const shield = (b) => {
-      for (const n of ['mousedown', 'pointerdown', 'touchstart']) b.addEventListener(n, (ev) => ev.stopPropagation());
-      return b;
+    let want = null; // clicked, waiting for its turn
+    let saving = null; // being saved now
+    const recOf = () => lib.videos && lib.videos.get(videoId);
+    // The rating as it will be once every click is saved.
+    const shown = () => {
+      const rec = recOf() || (pendingCat ? { c: pendingCat } : null);
+      return rec || saving || want ? { ...rec, ...saving, ...want } : null;
     };
-    const run = (fn) => async (ev) => {
-      ev.preventDefault();
-      ev.stopPropagation();
-      if (wrap.classList.contains('ycfp-busy')) return;
-      wrap.classList.add('ycfp-busy');
+    const save = async () => {
+      saving = want;
+      want = null;
       try {
-        const r = await fn();
-        if (r && r.leftCurrent) markRowDone(videoId);
+        await libLoad();
+        if (!recOf()) {
+          if (saving.s == null && saving.f == null) { pendingCat = saving.c; return; } // pick stars next
+          saving = { c: pendingCat || 'song', s: 3, ...saving };
+        }
+        const r = await libFile(videoId, saving, ctx);
+        if (r.leftCurrent) {
+          ctx = {}; // no longer in the playlist you are in: later clicks must not look for it there
+          markRowDone(videoId);
+        }
       } catch (e) {
         console.warn('[YCFP] library rating failed:', e);
         showQuickActionError(`Music library: ${e.message || e}`);
+      } finally {
+        saving = null;
+        paint();
       }
-      wrap.classList.remove('ycfp-busy');
-      paint();
     };
-    const recOf = () => lib.videos && lib.videos.get(videoId);
+    // patchOf: the change a click makes, or null for none.
+    const button = (attrs, label, patchOf) => {
+      const b = el('button', attrs, label);
+      for (const n of ['mousedown', 'pointerdown', 'touchstart']) b.addEventListener(n, (ev) => ev.stopPropagation());
+      b.addEventListener('click', async (ev) => {
+        ev.preventDefault();
+        ev.stopPropagation();
+        try {
+          if (!lib.videos) await libLoad(); // flairs toggle what is there already
+        } catch (e) {
+          showQuickActionError(`Music library: ${e.message || e}`);
+          return;
+        }
+        const patch = patchOf();
+        if (!patch) return;
+        if (!want) libRateQueue = libRateQueue.then(save);
+        want = { ...want, ...patch };
+        paint();
+      });
+      return b;
+    };
     const cats = LIB_CATS.map(([id, name, short, hint]) => {
-      const b = shield(el('button', { class: 'ycfp-rate-cat', 'data-c': id, title: `${name}: ${hint}` }, short));
-      b.addEventListener('click', run(async () => {
-        await libLoad();
-        if (!recOf()) { pendingCat = id; return null; } // pick stars next
-        return libFile(videoId, { c: id }, ctx);
-      }));
+      const b = button({ class: 'ycfp-rate-cat', 'data-c': id, title: `${name}: ${hint}` }, short, () => ({ c: id }));
       top.append(b);
       return [id, b];
     });
     const stars = [1, 2, 3, 4, 5].map((n) => {
-      const b = shield(el('button', { class: 'ycfp-rate-star', title: `${n} star${n > 1 ? 's' : ''}` }, '★'));
-      b.addEventListener('click', run(async () => {
-        await libLoad();
-        return libFile(videoId, recOf() ? { s: n } : { c: pendingCat || 'song', s: n }, ctx);
-      }));
+      const b = button({ class: 'ycfp-rate-star', title: `${n} star${n > 1 ? 's' : ''}` }, '★', () => ({ s: n }));
       bottom.append(b);
       return [n, b];
     });
     const flairs = LIB_FLAIRS.map(([id, name]) => {
-      const b = shield(el('button', { class: 'ycfp-rate-fl', title: name }, id === 'L' ? 'L' : '2nd'));
-      b.addEventListener('click', run(async () => {
-        await libLoad();
+      const b = button({ class: 'ycfp-rate-fl', title: name }, id === 'L' ? 'L' : '2nd', () => {
         const rec = recOf();
-        const f = rec ? rec.f || '' : '';
         if (id === 'L' && rec && rec.d > LIB_LONG_SEC) return null; // always Long
-        const nf = f.includes(id) ? f.replace(id, '') : f + id;
-        return libFile(videoId, rec ? { f: nf } : { c: pendingCat || 'song', s: 3, f: nf }, ctx);
-      }));
+        const f = (shown() || {}).f || '';
+        return { f: f.includes(id) ? f.replace(id, '') : f + id };
+      });
       bottom.append(b);
       return [id, b];
     });
     function paint() {
-      const rec = recOf();
+      const rec = shown();
+      const unrated = !recOf() && !!rec && rec.s == null && rec.f == null; // category picked, stars still to come
       for (const [id, b] of cats) {
-        b.classList.toggle('ycfp-on', rec ? rec.c === id : pendingCat === id);
-        b.classList.toggle('ycfp-pending', !rec && pendingCat === id);
+        b.classList.toggle('ycfp-on', !!rec && rec.c === id);
+        b.classList.toggle('ycfp-pending', unrated && rec.c === id);
       }
       for (const [n, b] of stars) b.classList.toggle('ycfp-on', !!rec && n <= rec.s);
       for (const [id, b] of flairs) b.classList.toggle('ycfp-on', !!rec && (rec.f || '').includes(id));
-      wrap.title = rec
+      wrap.title = recOf()
         ? `Music library: ${libBucketName(libBucketKey(rec))}`
         : (lib.videos ? 'Not in the music library yet: pick a category, then stars' : 'Music library');
     }
@@ -5266,7 +5292,6 @@
     .ycfp-rate .ycfp-rate-star.ycfp-on { color: #ffc23d; }
     .ycfp-rate .ycfp-rate-fl { margin-left: 3px; }
     .ycfp-rate .ycfp-rate-fl.ycfp-on { background: #6b4f00; color: #ffd36b; }
-    .ycfp-rate.ycfp-busy { opacity: .5; pointer-events: none; }
     .ycfp-rate.ycfp-rate-off { opacity: .35; }
     .ycfp-rate.ycfp-rate-mini button { height: 15px; min-width: 15px; font-size: 9px; line-height: 15px; padding: 0 3px; }
     .ycfp-rate.ycfp-rate-mini .ycfp-rate-star { font-size: 11px; }

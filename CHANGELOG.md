@@ -2,6 +2,10 @@
 
 Version-by-version notes for the YouTube Channel Playlist Collector. The overview is in [README.md](README.md).
 
+## v3.67.4
+
+Rating strip: it no longer greys out and ignores clicks while a rating is being saved. Each click shows straight away and is queued; several clicks on one song while it waits are saved together. Ratings from all strips are saved one at a time, in the order you clicked.
+
 ## v3.67.3
 
 Music library: a leftover copy of a rating playlist (same name, no songs filed under it, e.g. the second "4★ Soft" made by two runs at once) is dropped from the website's playlist list on the next sync, so new songs go into the playlist the library actually uses.
