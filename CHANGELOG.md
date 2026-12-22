@@ -2,6 +2,10 @@
 
 Version-by-version notes for the YouTube Channel Playlist Collector. The overview is in [README.md](README.md).
 
+## v3.67.5
+
+Rating strip: a small green ✓ shows in the corner when your clicks on that song are saved, then fades away. Clicking a category on a song that is not rated yet files it as 4★ straight away; a rated song keeps its stars.
+
 ## v3.67.4
 
 Rating strip: it no longer greys out and ignores clicks while a rating is being saved. Each click shows straight away and is queued; several clicks on one song while it waits are saved together. Ratings from all strips are saved one at a time, in the order you clicked.

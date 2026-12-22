@@ -273,6 +273,7 @@ function stripHarness(opts) {
       wrap,
       click: (x) => find(x).on.click({ preventDefault() {}, stopPropagation() {} }),
       on: (x) => find(x).classList.contains('ycfp-on'),
+      ticks: () => wrap.kids.filter((k) => k.attrs.class === 'ycfp-rate-tick').length,
     };
   };
   return { ...h, errors, strip, idle: () => h.run('libRateQueue') };
@@ -292,6 +293,7 @@ test('strip: clicks during a save show at once, are queued and saved together', 
   await h.idle();
   const { c, s: stars, f, p } = h.rec('aaaaaaaaaaa');
   assert.deepEqual([c, stars, f, p], ['music', 5, 'S', 'PL_5MS']);
+  assert.equal(s.ticks(), 1); // one ✓, after the last save
   assert.deepEqual(h.calls.filter((x) => x[0] === 'add').map((x) => x[1]), ['PL_4M', 'PL_5MS']);
   // Taken out of the playlist you are in only once.
   assert.equal(h.calls.filter((x) => x[0] === 'removeCur').length, 1);
@@ -310,17 +312,18 @@ test('strip: clicking back to the first rating really puts the song back', async
   assert.ok(h.calls.some((x) => x[0] === 'add' && x[1] === 'PL_4S'));
 });
 
-test('strip: a new song waits for stars after its category', async () => {
+test('strip: a category files a new song as 4 stars, and a rated one keeps its stars', async () => {
   const h = stripHarness({ buckets: CHAINS });
   await h.run('libLoad()');
   const s = h.strip('bbbbbbbbbbb', {});
   s.click('music');
   await h.idle();
-  assert.equal(h.rec('bbbbbbbbbbb'), null);
-  assert.ok(s.on('music'));
-  s.click('4 stars');
-  await h.idle();
   assert.deepEqual([h.rec('bbbbbbbbbbb').c, h.rec('bbbbbbbbbbb').s], ['music', 4]);
+  assert.equal(s.ticks(), 1);
+  s.click('2 stars');
+  s.click('song');
+  await h.idle();
+  assert.deepEqual([h.rec('bbbbbbbbbbb').c, h.rec('bbbbbbbbbbb').s], ['song', 2]);
 });
 
 test('strip: a failed save shows the old rating again and does not block the next song', async () => {
@@ -333,5 +336,6 @@ test('strip: a failed save shows the old rating again and does not block the nex
   await h.idle();
   assert.equal(h.errors.length, 1);
   assert.ok(a.on('song') && !a.on('music'));
+  assert.deepEqual([a.ticks(), c.ticks()], [0, 1]);
   assert.equal(h.rec('ccccccccccc').s, 5);
 });

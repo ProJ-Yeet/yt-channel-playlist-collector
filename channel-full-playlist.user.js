@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         YouTube Channel Playlist Collector
 // @namespace    ycfp
-// @version      3.67.4
+// @version      3.67.5
 // @description  Adds a "Collect All" button on YouTube channels: gathers every upload + the "- Topic" channel's releases, skips videos already in your configured playlists, dedupes by title+duration, and adds the rest into an EXISTING playlist of your choice (or a new one). Also lets you copy any playlist into another.
 // @match        https://www.youtube.com/*
 // @match        https://*.youtube.com/*
@@ -1866,13 +1866,12 @@
     const top = el('div', { class: 'ycfp-rate-row' });
     const bottom = el('div', { class: 'ycfp-rate-row' });
     wrap.append(top, bottom);
-    let pendingCat = null;
     let want = null; // clicked, waiting for its turn
     let saving = null; // being saved now
     const recOf = () => lib.videos && lib.videos.get(videoId);
     // The rating as it will be once every click is saved.
     const shown = () => {
-      const rec = recOf() || (pendingCat ? { c: pendingCat } : null);
+      const rec = recOf();
       return rec || saving || want ? { ...rec, ...saving, ...want } : null;
     };
     const save = async () => {
@@ -1880,15 +1879,13 @@
       want = null;
       try {
         await libLoad();
-        if (!recOf()) {
-          if (saving.s == null && saving.f == null) { pendingCat = saving.c; return; } // pick stars next
-          saving = { c: pendingCat || 'song', s: 3, ...saving };
-        }
+        if (!recOf()) saving = { c: 'song', s: 3, ...saving };
         const r = await libFile(videoId, saving, ctx);
         if (r.leftCurrent) {
           ctx = {}; // no longer in the playlist you are in: later clicks must not look for it there
           markRowDone(videoId);
         }
+        if (!want) showTick(); // more clicks waiting: the tick comes after the last one
       } catch (e) {
         console.warn('[YCFP] library rating failed:', e);
         showQuickActionError(`Music library: ${e.message || e}`);
@@ -1896,6 +1893,12 @@
         saving = null;
         paint();
       }
+    };
+    // Saved: a small ✓ in the corner that fades away.
+    const showTick = () => {
+      const tick = el('span', { class: 'ycfp-rate-tick' }, '✓');
+      tick.addEventListener('animationend', () => tick.remove());
+      wrap.append(tick);
     };
     // patchOf: the change a click makes, or null for none.
     const button = (attrs, label, patchOf) => {
@@ -1919,7 +1922,8 @@
       return b;
     };
     const cats = LIB_CATS.map(([id, name, short, hint]) => {
-      const b = button({ class: 'ycfp-rate-cat', 'data-c': id, title: `${name}: ${hint}` }, short, () => ({ c: id }));
+      const b = button({ class: 'ycfp-rate-cat', 'data-c': id, title: `${name}: ${hint}` }, short,
+        () => ((shown() || {}).s ? { c: id } : { c: id, s: 4 })); // not rated yet: 4 stars
       top.append(b);
       return [id, b];
     });
@@ -1940,16 +1944,12 @@
     });
     function paint() {
       const rec = shown();
-      const unrated = !recOf() && !!rec && rec.s == null && rec.f == null; // category picked, stars still to come
-      for (const [id, b] of cats) {
-        b.classList.toggle('ycfp-on', !!rec && rec.c === id);
-        b.classList.toggle('ycfp-pending', unrated && rec.c === id);
-      }
+      for (const [id, b] of cats) b.classList.toggle('ycfp-on', !!rec && rec.c === id);
       for (const [n, b] of stars) b.classList.toggle('ycfp-on', !!rec && n <= rec.s);
       for (const [id, b] of flairs) b.classList.toggle('ycfp-on', !!rec && (rec.f || '').includes(id));
       wrap.title = recOf()
         ? `Music library: ${libBucketName(libBucketKey(rec))}`
-        : (lib.videos ? 'Not in the music library yet: pick a category, then stars' : 'Music library');
+        : (lib.videos ? 'Not in the music library yet: a category files it as 4★' : 'Music library');
     }
     libLoad().then(() => { wrap.classList.remove('ycfp-rate-off'); paint(); }).catch(() => {
       wrap.classList.add('ycfp-rate-off');
@@ -5267,14 +5267,13 @@
     .ycfp-qa.ycfp-qa-header { position: static; padding: 6px 10px; }
     .ycfp-float-btn.ycfp-float-lib { background: #c2185b; }
     .ycfp-float-btn.ycfp-float-lib:hover { background: #e0457b; }
-    .ycfp-rate { display: inline-flex; flex-direction: column; gap: 2px; padding: 2px 4px;
+    .ycfp-rate { position: relative; display: inline-flex; flex-direction: column; gap: 2px; padding: 2px 4px;
       background: rgba(20,20,20,.85); border-radius: 7px; box-shadow: 0 1px 4px rgba(0,0,0,.5); }
     .ycfp-rate-row { display: flex; gap: 2px; align-items: center; }
     .ycfp-rate button { min-width: 20px; height: 18px; border: 0; border-radius: 5px; padding: 0 4px;
       background: #3a3a3a; color: #ddd; font: 700 11px/18px Roboto, Arial, sans-serif; cursor: pointer; }
     .ycfp-rate button:hover { filter: brightness(1.4); }
     .ycfp-rate .ycfp-rate-cat.ycfp-on { color: #fff; background: var(--ycfp-c, #890097); }
-    .ycfp-rate .ycfp-rate-cat.ycfp-pending { outline: 1px dashed #fff; }
     .ycfp-rate .ycfp-rate-cat[data-c="song"] { --ycfp-c: #d63a6f; }
     .ycfp-rate .ycfp-rate-cat[data-c="music"] { --ycfp-c: #3a7bd6; }
     .ycfp-rate .ycfp-rate-cat[data-c="relax"] { --ycfp-c: #2f9e86; }
@@ -5293,6 +5292,10 @@
     .ycfp-rate .ycfp-rate-fl { margin-left: 3px; }
     .ycfp-rate .ycfp-rate-fl.ycfp-on { background: #6b4f00; color: #ffd36b; }
     .ycfp-rate.ycfp-rate-off { opacity: .35; }
+    .ycfp-rate-tick { position: absolute; right: 5px; bottom: 2px; color: #5ddc7a; font: bold 14px/18px sans-serif;
+      pointer-events: none; animation: ycfp-tick 1.6s ease-in forwards; }
+    @keyframes ycfp-tick { 0%, 50% { opacity: 1; } 100% { opacity: 0; } }
+    .ycfp-rate-mini .ycfp-rate-tick { font-size: 11px; line-height: 15px; }
     .ycfp-rate.ycfp-rate-mini button { height: 15px; min-width: 15px; font-size: 9px; line-height: 15px; padding: 0 3px; }
     .ycfp-rate.ycfp-rate-mini .ycfp-rate-star { font-size: 11px; }
     .ycfp-qa.ycfp-qa-solo { position: static; display: inline-flex; margin: 0 8px 6px 0; }
