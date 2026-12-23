@@ -2,6 +2,10 @@
 
 Version-by-version notes for the YouTube Channel Playlist Collector. The overview is in [README.md](README.md).
 
+## v3.67.6
+
+Music library: the **Music Find** playlist (songs found from phone screenshots and recordings) is sent to the website too, where the new 📱 button plays the ones not in the library yet.
+
 ## v3.67.5
 
 Rating strip: a small green ✓ shows in the corner when your clicks on that song are saved, then fades away. Clicking a category on a song that is not rated yet files it as 4★ straight away; a rated song keeps its stars.

@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         YouTube Channel Playlist Collector
 // @namespace    ycfp
-// @version      3.67.5
+// @version      3.67.6
 // @description  Adds a "Collect All" button on YouTube channels: gathers every upload + the "- Topic" channel's releases, skips videos already in your configured playlists, dedupes by title+duration, and adds the rest into an EXISTING playlist of your choice (or a new one). Also lets you copy any playlist into another.
 // @match        https://www.youtube.com/*
 // @match        https://*.youtube.com/*
@@ -1271,7 +1271,8 @@
   // Their songs are published to library/meta.stage; rating one on the website
   // adds it to the library with p = this playlist, so the next sync files it
   // into its rating's playlist and takes it out of here.
-  const LIB_STAGE = [['rep', 'Replacements', 'PLN4hsx6eibfo'], ['batch', 'New batch', 'PLXFF7ObRPc2Q']];
+  const LIB_STAGE = [['rep', 'Replacements', 'PLN4hsx6eibfo'], ['batch', 'New batch', 'PLXFF7ObRPc2Q'],
+    ['find', 'Music Find', 'PLAjOIo34vgOE']];
 
   // Your existing playlists → rating (title, stars, category, flairs).
   const LIB_IMPORT_MAP = [
@@ -2003,7 +2004,7 @@
         ui.log(`${stuck ? '⚠' : '✓'} Moved ${n - stuck} songs${stuck ? ` (${stuck} more were added but are still in their old playlist too)` : ''}${gone ? `, deleted ${gone}` : ''}.`);
       } catch (e) { ui.log(`⚠ ${e.message || e}`); }
     });
-    const stageBtn = el('button', { class: 'ycfp-btn ycfp-secondary', title: 'Send the Replacements and New batch playlists to the website, where ♻ / 🆕 play them for review' }, '📥 Refresh review playlists');
+    const stageBtn = el('button', { class: 'ycfp-btn ycfp-secondary', title: 'Send the Replacements, New batch and Music Find playlists to the website, where ♻ / 🆕 / 📱 play them for review' }, '📥 Refresh review playlists');
     stageBtn.disabled = !ping.signedIn;
     stageBtn.addEventListener('click', async () => {
       stageBtn.disabled = true;
