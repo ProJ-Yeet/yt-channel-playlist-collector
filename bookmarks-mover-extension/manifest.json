@@ -1,17 +1,29 @@
 {
   "manifest_version": 3,
   "name": "YCFP Bookmarks Mover",
-  "version": "1.4.0",
-  "description": "Lets the YouTube Channel Playlist Collector userscript list, add, move and delete bookmarks in a folder — used by its batch channel-pull, bookmark-dedupe and playlist-channel bookmarking features. Only talks to youtube.com tabs, via window.postMessage.",
-  "permissions": ["bookmarks"],
+  "version": "1.5.0",
+  "description": "Lets the YouTube Channel Playlist Collector userscript and the Music Library website list, add, move and delete bookmarks in a folder, and links the website to a YouTube tab where the userscript runs its tools. Only talks to youtube.com and the Music Library website, via window.postMessage.",
+  "permissions": [
+    "bookmarks"
+  ],
   "background": {
     "service_worker": "background.js"
   },
   "content_scripts": [
     {
-      "matches": ["https://www.youtube.com/*", "https://*.youtube.com/*"],
-      "js": ["content.js"],
+      "matches": [
+        "https://www.youtube.com/*",
+        "https://*.youtube.com/*",
+        "https://proj-yeet.github.io/yt-music-library/*"
+      ],
+      "js": [
+        "content.js"
+      ],
       "run_at": "document_start"
     }
+  ],
+  "host_permissions": [
+    "https://www.youtube.com/*",
+    "https://proj-yeet.github.io/yt-music-library/*"
   ]
 }

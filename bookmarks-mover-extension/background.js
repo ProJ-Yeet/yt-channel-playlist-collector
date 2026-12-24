@@ -2,7 +2,7 @@
 // content.js relays requests from the youtube.com page here and posts the
 // response back. Protocol tag: msg.ycfpBmx.
 
-const VERSION = '1.4.0';
+const VERSION = '1.5.0';
 
 const normTitle = (s) => (s || '').normalize('NFKC').toLowerCase().replace(/\s+/g, ' ').trim();
 
@@ -232,7 +232,101 @@ async function handleMessage(msg) {
   return { ok: false, error: `Unknown request "${msg.ycfpBmx}".` };
 }
 
+// ---------------------------------------------------------------------
+// Music Library website <-> YouTube tab (protocol tag ycfpWork, v1.5.0+)
+//
+// The website cannot use your YouTube session, so its collecting and
+// clean-up tools run in the userscript, in a background YouTube tab opened
+// here. This worker only carries messages between the two tabs, and tells
+// open website tabs when the bookmarks change.
+// ---------------------------------------------------------------------
+const SITE = 'https://proj-yeet.github.io/yt-music-library/';
+const isSite = (sender) => !!(sender.tab && (sender.url || '').startsWith(SITE));
+const isYouTube = (sender) => !!(sender.tab && /^https:\/\/www\.youtube\.com\//.test(sender.url || ''));
+
+async function findWorker() {
+  for (const tab of await chrome.tabs.query({ url: 'https://www.youtube.com/*' })) {
+    try {
+      const r = await chrome.tabs.sendMessage(tab.id, { ycfpWork: 'isWorker' });
+      if (r && r.worker) return tab;
+    } catch (e) { /* no content script in that tab (yet) */ }
+  }
+  return null;
+}
+let opening = null; // two requests at once must not open two tabs
+function openWorker() {
+  if (!opening) {
+    opening = (async () => {
+      const tab = await chrome.tabs.create({ url: 'https://www.youtube.com/feed/playlists#ycfp-worker', active: false });
+      // Memory saving must not unload it in the middle of a pull.
+      try { await chrome.tabs.update(tab.id, { autoDiscardable: false }); } catch (e) { /* older browser */ }
+      // Until its content script runs, findWorker cannot see it.
+      for (let i = 0; i < 60 && !(await findWorker()); i++) await new Promise((r) => setTimeout(r, 250));
+      return tab;
+    })().finally(() => { opening = null; });
+  }
+  return opening;
+}
+
+async function handleWork(msg, sender) {
+  if (msg.ycfpWork === 'ping') return { ok: true, version: VERSION };
+
+  // Website → YouTube tab (opened when there is none and `open` is set).
+  if (msg.ycfpWork === 'send' && isSite(sender)) {
+    let tab = await findWorker();
+    if (!tab && msg.open) tab = await openWorker();
+    if (!tab) return { ok: true, delivered: false };
+    await chrome.tabs.sendMessage(tab.id, { ycfpWork: 'event', from: sender.tab.id, msg: msg.msg });
+    return { ok: true, delivered: true };
+  }
+  // YouTube tab → the website tab it works for.
+  if (msg.ycfpWork === 'reply' && isYouTube(sender)) {
+    const to = await chrome.tabs.get(msg.to);
+    await chrome.tabs.sendMessage(to.id, { ycfpWork: 'event', msg: msg.msg });
+    return { ok: true };
+  }
+  // Bring the YouTube tab to the front.
+  if (msg.ycfpWork === 'show' && isSite(sender)) {
+    const tab = await findWorker();
+    if (!tab) return { ok: false, error: 'No YouTube tab is open for the library.' };
+    await chrome.tabs.update(tab.id, { active: true });
+    return { ok: true };
+  }
+  // A background tab cannot open tabs itself (popup blocking).
+  if (msg.ycfpWork === 'openTab' && isYouTube(sender)) {
+    if (!/^https:\/\/www\.youtube\.com\//.test(msg.url || '')) return { ok: false, error: 'only youtube.com links' };
+    await chrome.tabs.create({ url: msg.url });
+    return { ok: true };
+  }
+  // Timers in a background tab fire once a second, later once a minute, so
+  // the userscript's pauses between requests are timed here.
+  if (msg.ycfpWork === 'sleep') {
+    await new Promise((r) => setTimeout(r, Math.min(60000, Number(msg.ms) || 0)));
+    return { ok: true };
+  }
+  return { ok: false, error: `Unknown request "${msg.ycfpWork}".` };
+}
+
+let changeTimer = null;
+function bookmarksChanged() {
+  clearTimeout(changeTimer);
+  changeTimer = setTimeout(async () => {
+    for (const tab of await chrome.tabs.query({ url: `${SITE}*` })) {
+      chrome.tabs.sendMessage(tab.id, { ycfpWork: 'event', msg: { op: 'bookmarks' } }).catch(() => {});
+    }
+  }, 300);
+}
+for (const ev of ['onCreated', 'onRemoved', 'onChanged', 'onMoved', 'onImportEnded']) {
+  chrome.bookmarks[ev].addListener(bookmarksChanged);
+}
+
 chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
+  if (msg && msg.ycfpWork) {
+    handleWork(msg, sender)
+      .then(sendResponse)
+      .catch((e) => sendResponse({ ok: false, error: e.message || String(e) }));
+    return true;
+  }
   if (!msg || !msg.ycfpBmx) return false;
   handleMessage(msg)
     .then(sendResponse)

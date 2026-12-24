@@ -312,6 +312,52 @@ test('strip: clicking back to the first rating really puts the song back', async
   assert.ok(h.calls.some((x) => x[0] === 'add' && x[1] === 'PL_4S'));
 });
 
+const LIB_X = { t: 'X', a: 'A', d: 200, c: 'song', s: 5, f: '', p: 'PL_4S', r: 7, k: [0, 5] };
+const X = 'aaaaaaaaaaa';
+
+test('clean-up: a removed library song leaves the library, and Undo restores its rating', async () => {
+  const h = harness({ videos: { [X]: LIB_X, bbbbbbbbbbb: { ...LIB_X } }, buckets: CHAINS });
+  h.ctx.entries = [{ id: X, playlistId: 'PL_4S' }];
+  await h.run('libNoteRemoved(entries, [], () => {})');
+  assert.equal(h.rec(X), null);
+  assert.ok(h.rec('bbbbbbbbbbb'));
+  assert.equal(h.ctx.entries[0].lib.s, 5);
+  await h.run('libRestoreRecs(entries)');
+  const back = h.rec(X);
+  assert.deepEqual([back.s, back.r, back.p, back.k.join()], [5, 7, 'PL_4S', '0,5']);
+});
+
+test('clean-up: only the copy in its own playlist counts, and a copy kept elsewhere becomes the home', async () => {
+  const h = harness({ videos: { [X]: LIB_X }, buckets: CHAINS });
+  h.ctx.other = [{ id: X, playlistId: 'PL_other' }];
+  await h.run('libNoteRemoved(other, [], () => {})');
+  assert.equal(h.rec(X).p, 'PL_4S');
+  h.ctx.own = [{ id: X, playlistId: 'PL_4S' }];
+  await h.run("libNoteRemoved(own, [{ id: 'aaaaaaaaaaa', playlistId: 'PL_4S' }], () => {})"); // a second copy stays there
+  assert.equal(h.rec(X).p, 'PL_4S');
+  await h.run("libNoteRemoved(own, [{ id: 'aaaaaaaaaaa', playlistId: 'PL_4M' }], () => {})");
+  assert.equal(h.rec(X).p, 'PL_4M');
+  assert.equal(h.ctx.own[0].lib, undefined);
+});
+
+test('collecting skips library and waiting songs without touching the cached exclusions', async () => {
+  const h = harness({ videos: { [X]: LIB_X, ddddddddddd: { ...LIB_X, z: { at: 1 } } }, buckets: CHAINS,
+    extra: { dupeKey: (v) => `${v.title}|${v.seconds}`, fuzzBucketAdd() {}, titleVariants: () => [] } });
+  h.db.meta.stage = { batch: { items: [{ id: 'wwwwwwwwwww' }] } };
+  h.ctx.base = { exclIds: new Set(['zzzzzzzzzzz']), exclKeys: new Set(), exclFuzz: new Map(), gone: 1 };
+  const out = await h.run('libKnown({ dedupeByTitleDuration: true }, base)');
+  assert.deepEqual([...out.exclIds].sort(), [X, 'wwwwwwwwwww', 'zzzzzzzzzzz']);
+  assert.deepEqual([[...out.exclKeys].join(), out.gone, h.ctx.base.exclIds.size], ['X|200', 1, 1]);
+});
+
+test('"not duplicates" marks are shared both ways', async () => {
+  let here = new Set(['a b']);
+  const h = harness({ buckets: CHAINS, extra: { loadUnlinkedPairs: () => new Set(here), saveUnlinkedPairs: (s) => { here = new Set(s); } } });
+  h.db.meta.nodup = ['c d'];
+  await h.run('libSyncNodup()');
+  assert.deepEqual([[...here].sort(), h.db.meta.nodup.slice().sort()], [['a b', 'c d'], ['a b', 'c d']]);
+});
+
 test('strip: a category files a new song as 4 stars, and a rated one keeps its stars', async () => {
   const h = stripHarness({ buckets: CHAINS });
   await h.run('libLoad()');

@@ -2,6 +2,15 @@
 
 Version-by-version notes for the YouTube Channel Playlist Collector. The overview is in [README.md](README.md).
 
+## v3.68.0
+
+The tools run from the Music Library website too (its 🧰 Tools button). The website asks the Bookmarks Mover extension (**v1.5.0**, reload it in `brave://extensions`) for a background YouTube tab, and this script's dialog is shown there.
+
+- **New songs, Pull batch and Collect multiple channels** can put songs straight into **New batch**, for rating on the website (ticked when run from there). Songs already in the library are skipped from the library's own list, without reading its playlists from YouTube.
+- **New batch** sends its newest 1,500 songs to the website, not the oldest, and how many there are in all.
+- **Dedupe, Remove Shorts and Remove a channel** also take the songs off the website; Undo (there or in 📜 History) brings the rating back.
+- "Not duplicates" marks are shared with the website's duplicate finder.
+
 ## v3.67.6
 
 Music library: the **Music Find** playlist (songs found from phone screenshots and recordings) is sent to the website too, where the new 📱 button plays the ones not in the library yet.

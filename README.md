@@ -36,7 +36,7 @@ reports are just as welcome on [Discord](https://discord.gg/htkpNjk5yq).
      open the website and sign in with Google once.
    - [`bookmarks-bridge.user.js`](bookmarks-bridge.user.js) and
      [`bookmarks-mover-extension/`](bookmarks-mover-extension) (load unpacked) for the
-     bookmark features.
+     bookmark features, and for running the tools from the website.
 
 Everything runs through YouTube's own internal API while you're logged in, so there are no API
 keys or quotas.
@@ -81,6 +81,10 @@ song:
 | ✂ Remove Shorts, 🚫 Remove a channel | what they say |
 | ☑ Select & move | tick rows on a playlist page and move, copy or remove them together |
 | 📜 History | every removal and move, filterable, with undo |
+
+All of these can also be started from the [website](https://proj-yeet.github.io/yt-music-library/)
+(🧰 Tools), which runs them in a background YouTube tab. That needs the Bookmarks Mover extension,
+v1.5.0 or newer.
 
 **Also:** ✓ marks on thumbnails of songs you already have, "New to you" picked on the home
 feed automatically, and bookmark tools (📌 bookmark a playlist's channels, 🔖 find duplicate

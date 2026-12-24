@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         YouTube Channel Playlist Collector
 // @namespace    ycfp
-// @version      3.67.6
+// @version      3.68.0
 // @description  Adds a "Collect All" button on YouTube channels: gathers every upload + the "- Topic" channel's releases, skips videos already in your configured playlists, dedupes by title+duration, and adds the rest into an EXISTING playlist of your choice (or a new one). Also lets you copy any playlist into another.
 // @match        https://www.youtube.com/*
 // @match        https://*.youtube.com/*
@@ -487,12 +487,44 @@
   // 5 minutes hidden a chain of them one per MINUTE — a fuzzy match yields
   // ~100 times, so it crawled unless its tab was in front. A MessageChannel
   // message is not throttled; real pauses (request pacing) still use timers.
+  // In a background tab driven by the Music Library website those pauses are
+  // timed by the companion extension instead (see "Website link").
   const sleep = (ms) => new Promise((r) => {
-    if (ms > 0) { setTimeout(r, ms); return; }
+    if (ms > 0) {
+      setTimeout(r, ms);
+      if (remote.to && document.hidden) workRequest({ ycfpWork: 'sleep', ms }, ms + 10000).then(r, () => {});
+      return;
+    }
     const ch = new MessageChannel();
     ch.port1.onmessage = () => { ch.port1.close(); r(); };
     ch.port2.postMessage(0);
   });
+
+  // `to` = the website tab this YouTube tab works for; null in ordinary tabs.
+  const remote = { to: null, dlg: null, list: null, channels: '' };
+  let workSeq = 0;
+  function workRequest(msg, timeoutMs = 15000) {
+    return new Promise((resolve, reject) => {
+      const reqId = `wk${++workSeq}-${Date.now()}`;
+      const done = () => { clearTimeout(timer); window.removeEventListener('message', onMsg); };
+      const onMsg = (ev) => {
+        const d = ev.data;
+        if (ev.source !== window || !d || d.ycfpWork !== 'result' || d.reqId !== reqId) return;
+        done();
+        if (d.ok) resolve(d); else reject(new Error(d.error || 'extension error'));
+      };
+      const timer = setTimeout(() => { done(); reject(new Error('the Bookmarks Mover extension did not answer')); }, timeoutMs);
+      window.addEventListener('message', onMsg);
+      window.postMessage(Object.assign({ reqId }, msg), location.origin);
+    });
+  }
+  // A background tab may not open tabs itself.
+  function openTab(url, ...rest) {
+    if (remote.to && document.hidden) workRequest({ ycfpWork: 'openTab', url }).catch(() => {});
+    else window.open(url, ...rest);
+  }
+  // The playlist a playlist tool works on: this page's, or the one picked on the website.
+  const toolListId = () => remote.list || new URLSearchParams(location.search).get('list');
 
   const getCookie = (name) => {
     const m = document.cookie.match(new RegExp('(?:^|;\\s*)' + name + '=([^;]*)'));
@@ -1273,6 +1305,7 @@
   // into its rating's playlist and takes it out of here.
   const LIB_STAGE = [['rep', 'Replacements', 'PLN4hsx6eibfo'], ['batch', 'New batch', 'PLXFF7ObRPc2Q'],
     ['find', 'Music Find', 'PLAjOIo34vgOE']];
+  const LIB_STAGE_MAX = 1500;
 
   // Your existing playlists → rating (title, stars, category, flairs).
   const LIB_IMPORT_MAP = [
@@ -1431,7 +1464,10 @@
       libBumpCount(pid, -part.length);
       journalRemovals(part.map((id) => {
         const r = lib.videos.get(id) || {};
-        return { id, title: r.t || '', channel: r.a || '', seconds: r.d || 0, playlistId: pid, playlistTitle: libPlaylistName(pid) };
+        const row = { id, title: r.t || '', channel: r.a || '', seconds: r.d || 0, playlistId: pid, playlistTitle: libPlaylistName(pid) };
+        // Deleted on the website: Undo puts the rating back (s 0 = it never had one).
+        if (src === 'library' && r.s) { row.lib = { ...r }; delete row.lib.del; }
+        return row;
       }), src, to);
       await sleep(cfg.batchDelayMs);
     }
@@ -1808,13 +1844,120 @@
         const rec = lib.videos.get(v.id);
         if (rec && !rec.z && !rec.del) continue; // already rated
         items.push({ id: v.id, t: v.title || '', a: v.channel || '', d: v.seconds || 0 });
-        if (items.length >= 1500) break;
       }
-      stage[key] = { pl: id, name, items, at: Date.now() };
+      // Room for so many in the document; the newest ones (at the end of the
+      // playlist) come first, so what was just collected can be reviewed.
+      stage[key] = { pl: id, name, items: items.slice(-LIB_STAGE_MAX), total: items.length, at: Date.now() };
       log(`${name}: ${items.length} song${items.length === 1 ? '' : 's'} to review.`);
     }
     await libBridge('setMeta', { fields: { stage } });
     return stage;
+  }
+
+  // Collects can go straight into the New batch review playlist.
+  const LIB_BATCH = LIB_STAGE.find(([key]) => key === 'batch');
+  // What such a collect skips: songs in the library or waiting in a review
+  // playlist, and whatever is in your other excluded playlists. The library's
+  // own playlists are not read from YouTube for it (that is ~170 requests):
+  // the database has the same songs.
+  async function libKnown(cfg, excl) {
+    await libLoad(true);
+    const ids = new Set(excl.exclIds); // copies: the originals belong to the exclusion cache
+    const keys = new Set(excl.exclKeys);
+    const fuzz = new Map([...excl.exclFuzz].map(([d, list]) => [d, list.slice()]));
+    let n = 0;
+    for (const [id, v] of lib.videos) {
+      if (v.z) continue;
+      ids.add(id);
+      if (!(v.d > 0)) continue;
+      if (cfg.dedupeByTitleDuration) keys.add(dupeKey({ title: v.t, seconds: v.d }));
+      if (cfg.fuzzyCollect) fuzzBucketAdd(fuzz, v.d, titleVariants(v.t, v.a));
+      if (++n % 500 === 0) await sleep(0);
+    }
+    for (const st of Object.values(lib.meta.stage || {})) for (const it of (st && st.items) || []) ids.add(it.id);
+    return Object.assign({}, excl, { exclIds: ids, exclKeys: keys, exclFuzz: fuzz });
+  }
+  async function libExclusions(cfg, log, guard) {
+    await libLoad();
+    const own = libPlToBucket();
+    const others = cfg.excludePlaylists.filter((p) => !own.has(parsePlaylistId(p)));
+    return libKnown(cfg, await buildExclusionSets(Object.assign({}, cfg, { excludePlaylists: others }), log, guard));
+  }
+
+  // "Not duplicates" marks, shared with the website's duplicate finder
+  // (meta.nodup, the same "idA idB" keys).
+  async function libSyncNodup() {
+    await libLoad();
+    const here = loadUnlinkedPairs();
+    const there = lib.meta.nodup || [];
+    const all = new Set([...there, ...here]);
+    if (all.size > here.size) saveUnlinkedPairs(all);
+    if (all.size > there.length && there.length < LIB_NODUP_MAX) {
+      lib.meta.nodup = [...all].slice(0, LIB_NODUP_MAX);
+      await libBridge('setMeta', { fields: { nodup: lib.meta.nodup } });
+    }
+  }
+  const LIB_NODUP_MAX = 12000; // they share one 1 MB document with the review lists
+  function libDropNodup(pairs) {
+    (async () => {
+      await libLoad(true);
+      const drop = new Set(pairs);
+      const left = (lib.meta.nodup || []).filter((k) => !drop.has(k));
+      if (left.length === (lib.meta.nodup || []).length) return;
+      lib.meta.nodup = left;
+      await libBridge('setMeta', { fields: { nodup: left } });
+    })().catch((e) => console.warn('[YCFP] library: could not relink a pair on the website', e));
+  }
+
+  // A clean-up tool took library songs out of their own playlist. When the
+  // same video was kept in another library playlist that becomes its home;
+  // otherwise its record goes too, and is kept on the history entry (e.lib)
+  // so that Undo brings the rating back.
+  async function libNoteRemoved(entries, kept, log) {
+    if (loadCfg().libraryStrip === false) return;
+    try { await libLoad(true); } catch (e) { return; } // library not in use here
+    const plMap = libPlToBucket();
+    const keptIn = new Map();
+    for (const k of kept || []) keptIn.set(k.id, [...(keptIn.get(k.id) || []), k.playlistId]);
+    const moved = [];
+    const gone = new Map();
+    for (const e of entries) {
+      const r = lib.videos.get(e.id);
+      if (!r || r.z || r.del || r.p !== e.playlistId) continue;
+      const at = keptIn.get(e.id) || [];
+      if (at.includes(e.playlistId)) continue;
+      const home = at.find((p) => plMap.has(p));
+      libBumpCount(e.playlistId, -1);
+      if (home) { r.p = home; moved.push(e.id); } else { e.lib = { ...r }; gone.set(e.id, r); }
+    }
+    if (!moved.length && !gone.size) return;
+    try {
+      if (moved.length) await libPutVideos(moved);
+      if (gone.size) {
+        await libBridge('deleteVideos', { items: [...gone.keys()].map((id) => ({ id, chunk: libChunkId(libChunkOf(id)) })) });
+        for (const id of gone.keys()) lib.videos.delete(id);
+        log(`Music library: ${gone.size} of them taken off the website too.`);
+      }
+      await libSaveMeta();
+    } catch (e) {
+      log(`⚠ The music library website still lists ${gone.size + moved.length} of them (${e.message || e}).`);
+    }
+  }
+  // Undo: put back the records libNoteRemoved (or a delete on the website) took.
+  async function libRestoreRecs(entries) {
+    const back = entries.filter((e) => e.lib);
+    if (!back.length) return;
+    try {
+      await libLoad(true);
+      const ids = [];
+      for (const e of back) {
+        if (lib.videos.has(e.id)) continue;
+        lib.videos.set(e.id, { ...e.lib, p: e.playlistId, u: Date.now() });
+        libBumpCount(e.playlistId, 1);
+        ids.push(e.id);
+      }
+      if (ids.length) { await libPutVideos(ids); await libSaveMeta(); }
+    } catch (e) { console.warn('[YCFP] library: could not restore ratings', e); }
   }
 
   function libToast(msg) {
@@ -1842,6 +1985,7 @@
       const n = await libSyncPending(() => {}, null, 300);
       if (n) libToast(`🗂 Music library: moved ${n} song${n === 1 ? '' : 's'} into their rating's playlist.`);
       try { await libPublishStage(); } catch (e) { console.warn('[YCFP] library: could not publish review playlists', e); }
+      try { await libSyncNodup(); } catch (e) { console.warn('[YCFP] library: could not share the "not duplicates" marks', e); }
       const named = await libRepairTitles();
       if (named) libToast(`🗂 Music library: ${named} song${named === 1 ? '' : 's'} saved as "[Deleted video]" got their real title back.`);
       const dead = [...await libHandleReports(), ...await libHealthTick()];
@@ -2040,6 +2184,24 @@
       el('label', { class: 'ycfp-check' }, oldBox, ' Also show the old quick-move buttons next to the rating strip'),
       el('div', { class: 'ycfp-row' }, syncBtn, stageBtn, deadBtn, importBtn),
     );
+  }
+
+  // The website's "Sync with YouTube now": what the auto-sync does, shown.
+  async function runLibrarySyncFlow() {
+    if (running) return;
+    running = true;
+    const ui = openDialog('⟳ Sync the library with YouTube', true);
+    try {
+      const gone = await libSyncDeletes(ui.log, ui.guard);
+      const n = await libSyncPending(ui.log, ui.guard);
+      await libPublishStage(ui.log, ui.guard);
+      await libSyncNodup();
+      ui.log(`✅ Up to date: moved ${n} song${n === 1 ? '' : 's'}, took ${gone} deleted one${gone === 1 ? '' : 's'} off YouTube.`);
+    } catch (e) {
+      ui.log(`❌ ${e.message || e}`);
+    } finally {
+      running = false;
+    }
   }
 
   async function libImport(ui) {
@@ -4143,6 +4305,7 @@
       playlistId: e.playlistId,
       playlistTitle: e.playlistTitle || '',
       to: to ? [to] : [],
+      ...(e.lib ? { lib: e.lib } : {}),
     }));
     // A move is a keep, not a deletion — the video is still in your library,
     // just somewhere else. Everything else is you throwing it out, so it goes
@@ -5052,6 +5215,7 @@
       archivePatch(pl, list[0].playlistTitle || '', list, []);
       log(`${list[0].playlistTitle || pl}: restored ${ids.length} videos (added at the end).`);
     }
+    await libRestoreRecs(entries);
     invalidateExclCache();
     return restored;
   }
@@ -5163,6 +5327,7 @@
       }
 
       const okList = list.filter((e) => !failed.has(e));
+      if (src === 'dedupe' || src === 'shorts' || src === 'channel') await libNoteRemoved(okList, kept, log);
       removed += okList.length;
       for (const e of failed) allFailed.add(e);
       log(`${list[0].playlistTitle}: removed ${okList.length} entries${failed.size ? ` (${failed.size} failed)` : ''}.`);
@@ -5472,6 +5637,7 @@
     };
     const guard = () => { if (state.closed) throw new Error('Cancelled (dialog closed).'); };
 
+    if (remote.to) remoteAttach(dlg);
     activeLog = log; // storage notices land in the dialog you are looking at
     return { dlg, body, log, link, guard, state };
   }
@@ -5955,6 +6121,7 @@
       // costs a full fetch of every excluded playlist for nothing.
       const exclCb = el('input', { type: 'checkbox' });
       const pairCb = el('input', { type: 'checkbox', checked: ns.watchPairs !== false });
+      const stageCb = el('input', { type: 'checkbox', checked: !!remote.to || ns.toStage === true });
       const startBtn = el('button', { class: 'ycfp-btn' }, 'Check for new songs');
       const form = el('div', {},
         el('label', {}, 'Bookmarks file:'),
@@ -5964,6 +6131,8 @@
         el('div', { class: 'ycfp-check' }, pairCb,
           el('span', {}, 'Also watch each channel\'s main / "- Topic" counterpart, even if it isn\'t bookmarked '
             + '(found once and remembered; the first run does the looking up)')),
+        el('div', { class: 'ycfp-check' }, stageCb,
+          el('span', {}, 'Into "New batch", to rate them on the Music Library website (songs already in the library are skipped)')),
         ...opts.rows,
         el('div', { class: 'ycfp-check' }, exclCb,
           el('span', {}, 'Skip videos already in the excluded playlists')),
@@ -5977,6 +6146,8 @@
       opts.apply();
       const useExcl = exclCb.checked;
       ns.watchPairs = pairCb.checked;
+      const toStage = stageCb.checked;
+      if (!remote.to) ns.toStage = toStage;
       if (fileInput.value.trim()) ns.bmFile = fileInput.value.trim();
       if (folderInput.value.trim()) ns.bmFolder = folderInput.value.trim();
       saveNs(ns);
@@ -6065,10 +6236,11 @@
       if (cfg.excludeUpcoming) kept = stripUpcoming(kept, 'New songs', ui.log);
       // The deleted-video ledger applies either way: it costs no fetches, and
       // a song you deleted on purpose shouldn't come back as a "new song".
-      const excl = useExcl
-        ? await buildExclusionSets(cfg, ui.log, ui.guard)
+      let excl = useExcl
+        ? await (toStage ? libExclusions : buildExclusionSets)(cfg, ui.log, ui.guard)
         : Object.assign({ exclIds: new Set(), exclKeys: new Set(), exclFuzz: new Map() },
           buildGoneSets(cfg));
+      if (toStage && !useExcl) excl = await libKnown(cfg, excl);
       // Duplicate skipping on → look-alikes are kept and reviewed in 🧹
       // Dedupe afterwards (see Pull batch); exact ids + the ledger still skip.
       const review = !!(cfg.dedupeByTitleDuration || cfg.fuzzyCollect);
@@ -6091,24 +6263,30 @@
       }
 
       // Target: "New Songs YYYY-MM-DD" — reused if it already exists today.
-      const title = `New Songs ${nsToday()}`;
-      ui.log(`Looking for an existing "${title}" playlist…`);
-      const own = await getOwnPlaylists(ui.log);
-      const existing = own.find((p) => normTitle(p.title) === normTitle(title));
+      const title = toStage ? LIB_BATCH[1] : `New Songs ${nsToday()}`;
+      let existing;
+      if (toStage) existing = { id: LIB_BATCH[2] };
+      else {
+        ui.log(`Looking for an existing "${title}" playlist…`);
+        const own = await getOwnPlaylists(ui.log);
+        existing = own.find((p) => normTitle(p.title) === normTitle(title));
+      }
       let pid;
       if (existing) {
         pid = existing.id;
         const toAdd = await filterAgainstTarget(kept, pid,
           review ? Object.assign({}, cfg, { dedupeByTitleDuration: false, fuzzyCollect: false }) : cfg, ui.log, ui.guard);
         if (toAdd.length) await addToPlaylist(pid, toAdd.map((v) => v.id), cfg, ui.log, ui.guard);
-        ui.log(`✅ Added ${toAdd.length} new song(s) to today's existing "${title}".`);
+        ui.log(`✅ Added ${toAdd.length} new song(s) to ${toStage ? '' : 'today\'s existing '}"${title}".`);
       } else {
         pid = await createPlaylist(title, kept.map((v) => v.id), cfg, ui.log, ui.guard);
         ui.log(`✅ Created "${title}" with ${kept.length} new song(s).`);
       }
       nsCommit(ns, pending);
       ui.link(`${ORIGIN}/playlist?list=${pid}`, title);
-      if (review) {
+      if (toStage) await libPublishStage(ui.log, ui.guard);
+      // On the website, 🧹 Duplicates checks New batch against the library.
+      if (review && !toStage) {
         afterDedupe = {
           focus: { id: pid, title }, mode: cfg.fuzzyCollect ? 'fuzzy' : 'simple',
           carry: [`🆕 New songs: ${kept.length} song(s) went to "${title}".`],
@@ -6403,7 +6581,7 @@
         + `It keeps going until ${bp.batchSize} are accepted.`),
       status, el('div', { class: 'ycfp-row' }, openBtn, finishBtn, skipBtn));
     ui.body.append(box);
-    const open = () => window.open(bprUrl(st, 0), '_blank');
+    const open = () => openTab(bprUrl(st, 0), '_blank');
     openBtn.addEventListener('click', open);
     open(); // may be popup-blocked; the button is the fallback
     let accepted;
@@ -6568,6 +6746,7 @@
       const sizeInput = el('input', { type: 'number', value: String(bp.batchSize), min: '1', max: '100' });
       const searchInput = el('input', { type: 'text', value: bp.searchPath });
       const nameInput = el('input', { type: 'text', value: `Batch Pull ${nsToday()}` });
+      const stageCb = el('input', { type: 'checkbox', checked: !!remote.to || bp.toStage === true });
       const opts = collectOptionRows(cfg);
       const startBtn = el('button', { class: 'ycfp-btn' }, 'Pull channels');
       const form = el('div', {},
@@ -6581,6 +6760,8 @@
         sizeInput,
         el('label', {}, 'Into the playlist (reused if one with this name exists, else created):'),
         nameInput,
+        el('div', { class: 'ycfp-check' }, stageCb,
+          el('span', {}, 'Into "New batch" instead, to rate them on the Music Library website (songs already in the library are skipped)')),
         ...opts.rows,
         el('div', { class: 'ycfp-row' }, startBtn));
       ui.body.append(form);
@@ -6594,6 +6775,8 @@
       bp.destPath = destInput.value.trim() || BP_DEFAULTS.destPath;
       bp.batchSize = Math.max(1, parseInt(sizeInput.value, 10) || BP_DEFAULTS.batchSize);
       bp.searchPath = searchInput.value.trim() || BP_DEFAULTS.searchPath;
+      const toStage = stageCb.checked;
+      if (!remote.to) bp.toStage = toStage;
       saveBp(bp);
       form.remove();
 
@@ -6693,14 +6876,18 @@
         review.remove();
       }
 
-      const excl = await buildExclusionSets(cfg, ui.log, ui.guard);
+      const excl = await (toStage ? libExclusions : buildExclusionSets)(cfg, ui.log, ui.guard);
 
       // Target: "Batch Pull YYYY-MM-DD" — reused if it already exists today
       // (same convention as the "New Songs" playlist).
-      const title = nameInput.value.trim() || `Batch Pull ${nsToday()}`;
-      ui.log(`Looking for an existing "${title}" playlist…`);
-      const own = await getOwnPlaylists(ui.log);
-      const existingPl = own.find((p) => normTitle(p.title) === normTitle(title));
+      const title = toStage ? LIB_BATCH[1] : nameInput.value.trim() || `Batch Pull ${nsToday()}`;
+      let existingPl;
+      if (toStage) existingPl = { id: LIB_BATCH[2] };
+      else {
+        ui.log(`Looking for an existing "${title}" playlist…`);
+        const own = await getOwnPlaylists(ui.log);
+        existingPl = own.find((p) => normTitle(p.title) === normTitle(title));
+      }
       let targetId = existingPl ? existingPl.id : null;
       // With duplicate skipping on, title / fuzzy look-alikes are NOT dropped
       // silently any more: they are added, and 🧹 Dedupe opens afterwards
@@ -6804,7 +6991,7 @@
       ui.log(totalAdded
         ? `✅ Added ${totalAdded} video(s) from ${names.length} channel(s).`
         : 'No new videos to add (everything already accounted for).');
-      if (review && targetId && totalAdded) {
+      if (review && targetId && totalAdded && !toStage) {
         afterDedupe = {
           focus: { id: targetId, title }, mode: cfg.fuzzyCollect ? 'fuzzy' : 'simple',
           carry: [`📥 Batch pull: added ${totalAdded} video(s) from ${names.length} channel(s) to "${title}".`],
@@ -6829,6 +7016,7 @@
           ui.log(`⚠ Counterparts were NOT bookmarked: ${e.message || e}`);
         }
       }
+      if (toStage && totalAdded) await libPublishStage(ui.log, ui.guard);
       if (doneIds.length < batch.length) {
         ui.log(`${batch.length - doneIds.length} channel(s) failed and stayed in "${bp.srcPath}" for next time.`);
       }
@@ -8120,7 +8308,9 @@
       const input = el('textarea', {
         placeholder: '@artist1\nhttps://www.youtube.com/@artist2\nUCxxxxxxxxxxxxxxxxxxxxxx\nExact Channel Name',
       });
+      if (remote.channels) input.value = remote.channels;
       const noExclCb = el('input', { type: 'checkbox' });
+      const stageCb = el('input', { type: 'checkbox', checked: !!remote.to });
       const opts = collectOptionRows(cfg);
       const startBtn = el('button', { class: 'ycfp-btn' }, 'Collect');
       const form = el('div', {},
@@ -8128,6 +8318,8 @@
         input,
         el('div', { class: 'ycfp-check' }, noExclCb,
           el('span', {}, 'Ignore excluded playlists for this run')),
+        el('div', { class: 'ycfp-check' }, stageCb,
+          el('span', {}, 'Into "New batch", to rate them on the Music Library website (songs already in the library are skipped)')),
         ...opts.rows,
         el('div', { class: 'ycfp-row' }, startBtn));
       ui.body.append(form);
@@ -8186,13 +8378,15 @@
       // opt-out-able, before any of them are fetched. ---
       await reviewCompanions(ui, prepped, `Collect these ${prepped.length} channel(s)`);
 
-      const excl = await buildExclusionSets(cfg, ui.log, ui.guard);
+      const excl = await (stageCb.checked ? libExclusions : buildExclusionSets)(cfg, ui.log, ui.guard);
 
       // Pick the target FIRST so each channel is gathered → filtered → added
       // one by one, in the order given — no merging at the end.
-      ui.log('Loading your playlists…');
-      const playlists = await getUserPlaylists('dQw4w9WgXcQ');
-      const target = await pickTarget(ui, playlists, cfg, null);
+      let target = { type: 'existing', id: LIB_BATCH[2] };
+      if (!stageCb.checked) {
+        ui.log('Loading your playlists…');
+        target = await pickTarget(ui, await getUserPlaylists('dQw4w9WgXcQ'), cfg, null);
+      }
       if (!target) { ui.log('Cancelled.'); return; }
 
       let targetId = target.type === 'existing' ? target.id : null;
@@ -8267,6 +8461,7 @@
       if (!totalAdded) { ui.log('Nothing new to add — done.'); return; }
       ui.log(`✅ Done: ${totalAdded} videos from ${names.length} channel(s): ${names.join(', ')}.`);
       if (targetId) ui.link(`${ORIGIN}/playlist?list=${targetId}`, 'target playlist');
+      if (stageCb.checked) await libPublishStage(ui.log, ui.guard);
     } catch (e) {
       ui.log(`❌ ${e.message || e}`);
     } finally {
@@ -8280,7 +8475,7 @@
     const cfg = loadCfg();
     const ui = openDialog('Copy playlist into another');
     try {
-      const sourceId = new URLSearchParams(location.search).get('list');
+      const sourceId = toolListId();
       if (!sourceId) throw new Error('No ?list= in the URL.');
       let source = await fetchPlaylistVideos(sourceId, 'Source', ui.log, ui.guard);
       ui.log(`Source playlist: ${source.length} videos.`);
@@ -8345,7 +8540,7 @@
         play.addEventListener('click', () => {
           const w = Math.min(640, Math.floor(screen.availWidth / 2) - 10);
           const h = Math.round(w * 9 / 16) + 140;
-          window.open(`${ORIGIN}/watch?v=${encodeURIComponent(v.id)}`, `ycfp-compare-${side}`,
+          openTab(`${ORIGIN}/watch?v=${encodeURIComponent(v.id)}`, `ycfp-compare-${side}`,
             `popup=yes,width=${w},height=${h},left=${side ? w + 20 : 0},top=80`);
         });
         slot.replaceChildren(
@@ -8840,6 +9035,7 @@
               }
             }
             saveUnlinkedPairs(pairs);
+            if (!on) libDropNodup(ids.flatMap((a, x) => ids.slice(x + 1).map((b) => pairKey(a, b))));
             if (on) unlinkedGroupSet.add(gi); else unlinkedGroupSet.delete(gi);
             persistSession();
             if (hideUnsel) applyHide();
@@ -9236,7 +9432,7 @@
     const cfg = loadCfg();
     const ui = openDialog('Add / remove video links', true);
     try {
-      const listId = new URLSearchParams(location.search).get('list');
+      const listId = toolListId();
       if (!listId) throw new Error('No ?list= in the URL.');
       const box = el('textarea', { rows: '10', placeholder: 'https://www.youtube.com/watch?v=…\none link or id per line' });
       const addBtn = el('button', { class: 'ycfp-btn' }, '➕ Add to this playlist');
@@ -9283,7 +9479,7 @@
     const cfg = loadCfg();
     const ui = openDialog('Remove Shorts from this playlist', true);
     try {
-      const listId = new URLSearchParams(location.search).get('list');
+      const listId = toolListId();
       if (!listId) throw new Error('No ?list= in the URL.');
       const vids = await fetchPlaylistVideos(listId, 'Playlist', ui.log, ui.guard, { keepDupes: true });
       ui.log(`Playlist: ${vids.length} entries.`);
@@ -9378,7 +9574,7 @@
     const cfg = loadCfg();
     const ui = openDialog('Remove a channel’s videos from this playlist', true);
     try {
-      const listId = new URLSearchParams(location.search).get('list');
+      const listId = toolListId();
       if (!listId) throw new Error('No ?list= in the URL.');
       const vids = await fetchPlaylistVideos(listId, 'Playlist', ui.log, ui.guard, { keepDupes: true });
       ui.log(`Playlist: ${vids.length} entries.`);
@@ -9864,6 +10060,7 @@
         // Whatever made it back is recorded, even if the rest failed.
         forgetDeleted(done.map((r) => r.id));
         await evPut(done.filter((r) => r.k !== null && r.k !== undefined));
+        await libRestoreRecs(done);
       }
       return done.length;
     }
@@ -11262,6 +11459,219 @@
   }
 
   // ------------------------------------------------------------------
+  // Website link: the tools of this script, run from the Music Library site
+  //
+  // The website cannot use your YouTube session, so it asks the Bookmarks
+  // Mover extension (v1.5.0+) for a background YouTube tab and drives this
+  // script there. Every tool shows its steps in openDialog's dialog, so that
+  // one dialog is mirrored: its elements are sent to the website as plain
+  // data (never HTML), which draws them and sends back clicks and typing.
+  // The tools themselves know nothing about it.
+  //
+  // Messages (tag ycfpWork, carried by the extension):
+  //   from the site  hello · run {tool, args} · event {r, type, …} · close
+  //   to the site    hello · dialog · patch {n, ops} · closed · done · error
+  // Element ids are `r`, `g` counts the dialogs (ids start over in each), and `n` is the last event handled, so the website can
+  // tell an old value from one that answers its latest click.
+  // ------------------------------------------------------------------
+  const REMOTE_TOOLS = {
+    sync: runLibrarySyncFlow,
+    newsongs: runNewSongsFlow,
+    batch: runBatchPullFlow,
+    channels: runMultiChannelFlow,
+    copy: runPlaylistFlow,
+    links: runLinksFlow,
+    shorts: runRemoveShortsFlow,
+    rmchannel: runRemoveChannelFlow,
+    dedupe: () => runDedupeFlow(),
+    unavailable: runUnavailableFlow,
+    dead: openDeadVideos,
+    history: () => openHistory(),
+    plbookmark: runPlaylistBookmarkFlow,
+    bmdupes: runBookmarkDedupeFlow,
+    bmsort: runBookmarkSortFlow,
+    binge: runBingeToWatchLaterFlow,
+    library: openLibraryDialog,
+    settings: openSettings,
+  };
+  const REMOTE_ATTRS = ['class', 'style', 'title', 'type', 'name', 'placeholder', 'min', 'max', 'step', 'rows',
+    'href', 'src', 'alt', 'label', 'value', 'disabled', 'aria-label'];
+
+  const remoteSend = (msg) => workRequest({ ycfpWork: 'reply', to: remote.to, msg }).catch((e) => {
+    console.warn('[YCFP] website link:', e.message || e);
+  });
+
+  function remoteProps(n) {
+    if (!/^(INPUT|SELECT|TEXTAREA)$/.test(n.tagName)) return null;
+    return n.type === 'checkbox' || n.type === 'radio' ? { checked: n.checked } : { value: n.value };
+  }
+  const remoteKids = (n) => [...n.childNodes].filter((c) => c.nodeType === 1 || c.nodeType === 3);
+  function remoteId(n) {
+    let r = remote.ids.get(n);
+    if (!r) { r = ++remote.lastId; remote.ids.set(n, r); remote.nodes.set(r, n); }
+    return r;
+  }
+  function remoteAttrs(n) {
+    const a = {};
+    for (const k of REMOTE_ATTRS) if (n.hasAttribute(k)) a[k] = n.getAttribute(k);
+    return a;
+  }
+  // One node as data. `sent` remembers the children the website has.
+  function remoteNode(n) {
+    if (n.nodeType === 3) return n.data;
+    const kids = remoteKids(n);
+    remote.sent.set(n, kids);
+    const out = { r: remoteId(n), t: n.tagName.toLowerCase(), a: remoteAttrs(n), k: kids.map(remoteNode) };
+    const p = remoteProps(n);
+    if (p) { out.p = p; remote.vals.set(n, JSON.stringify(p)); }
+    return out;
+  }
+  // What changed in one element's children: more at the end (a log), some
+  // gone (rows removed), or the new list, naming the ones already there.
+  function remoteKidsOp(n) {
+    const prev = remote.sent.get(n);
+    const cur = remoteKids(n);
+    const known = (c) => c.nodeType === 3 || remote.sent.has(c);
+    const r = remoteId(n);
+    if (!remote.retext.has(n)) {
+      if (prev.length <= cur.length && prev.every((c, i) => c === cur[i] && known(c))) {
+        if (prev.length === cur.length) return null;
+        remote.sent.set(n, cur);
+        return { r, add: cur.slice(prev.length).map(remoteNode) };
+      }
+      const now = new Set(cur);
+      const left = prev.filter((c) => now.has(c));
+      if (left.length === cur.length && left.every((c, i) => c === cur[i] && known(c))
+        && prev.every((c) => now.has(c) || c.nodeType === 1)) {
+        remote.sent.set(n, cur);
+        return { r, del: prev.filter((c) => !now.has(c)).map(remoteId) };
+      }
+    }
+    remote.sent.set(n, cur);
+    return { r, k: cur.map((c) => (c.nodeType === 1 && remote.sent.has(c) ? { r: remoteId(c) } : remoteNode(c))) };
+  }
+
+  function remoteFlush() {
+    if (!remote.dlg) return;
+    if (remote.fresh) {
+      remote.fresh = false;
+      remoteSend({ op: 'dialog', g: remote.gen, n: remote.n, tree: remoteNode(remote.dlg) });
+    } else {
+      const ops = [];
+      for (const n of remote.dirtyKids) {
+        // Not sent yet: its parent's change brings it along.
+        if (!n.isConnected || !remote.sent.has(n)) continue;
+        const op = remoteKidsOp(n);
+        if (op) ops.push(op);
+      }
+      for (const n of remote.dirtyAttrs) {
+        if (n.isConnected && remote.sent.has(n)) ops.push({ r: remoteId(n), a: remoteAttrs(n) });
+      }
+      // Ticks and values set by code change no attribute, so look at each.
+      for (const n of remote.dlg.querySelectorAll('input, select, textarea')) {
+        if (!remote.sent.has(n)) continue;
+        const p = remoteProps(n);
+        const json = JSON.stringify(p);
+        if (remote.vals.get(n) === json) continue;
+        remote.vals.set(n, json);
+        ops.push({ r: remoteId(n), p });
+      }
+      if (ops.length) remoteSend({ op: 'patch', g: remote.gen, n: remote.n, ops });
+    }
+    remote.dirtyKids.clear();
+    remote.dirtyAttrs.clear();
+    remote.retext.clear();
+  }
+  function remoteQueue() {
+    if (remote.queued) return;
+    remote.queued = true;
+    sleep(120).then(() => { remote.queued = false; remoteFlush(); });
+  }
+
+  function remoteAttach(dlg) {
+    if (remote.obs) remote.obs.disconnect();
+    Object.assign(remote, {
+      dlg, gen: (remote.gen || 0) + 1, fresh: true, n: 0, lastId: 0, nodes: new Map(), ids: new WeakMap(), sent: new WeakMap(), vals: new WeakMap(),
+      dirtyKids: new Set(), dirtyAttrs: new Set(), retext: new Set(),
+    });
+    remote.obs = new MutationObserver((recs) => {
+      for (const m of recs) {
+        if (m.type === 'attributes') { remote.dirtyAttrs.add(m.target); continue; }
+        if (m.type === 'characterData') {
+          const p = m.target.parentElement;
+          if (p) { remote.dirtyKids.add(p); remote.retext.add(p); }
+          continue;
+        }
+        remote.dirtyKids.add(m.target);
+        // Out of the dialog nothing is watched, so what comes back is sent whole.
+        for (const c of m.removedNodes) {
+          if (c.nodeType !== 1) continue;
+          remote.sent.delete(c);
+          for (const x of c.querySelectorAll('*')) remote.sent.delete(x);
+        }
+      }
+      remoteQueue();
+    });
+    remote.obs.observe(dlg, { childList: true, subtree: true, characterData: true, attributes: true });
+    dlg.addEventListener('close', () => {
+      if (remote.dlg !== dlg) return;
+      remote.obs.disconnect();
+      remote.dlg = null;
+      remoteSend({ op: 'closed' });
+    });
+    remoteQueue();
+  }
+
+  // A click, tick or typed text from the website, replayed on the real element.
+  function remoteEvent(m) {
+    const n = remote.dlg && remote.nodes.get(m.r);
+    if (!n || m.g !== remote.gen || !n.isConnected || n.disabled) return;
+    remote.n = m.n;
+    if (m.type === 'click') {
+      const box = n.type === 'checkbox' || n.type === 'radio';
+      if (box) remote.vals.set(n, JSON.stringify({ checked: m.checked }));
+      if (!box || n.checked !== m.checked) {
+        n.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, shiftKey: !!m.shift }));
+      }
+    } else if (m.type === 'input' || m.type === 'change') {
+      n.value = m.value;
+      remote.vals.set(n, JSON.stringify({ value: m.value }));
+      n.dispatchEvent(new Event(m.type, { bubbles: true }));
+    }
+    remoteQueue();
+  }
+
+  async function remoteRun(tool, args) {
+    if (!Object.prototype.hasOwnProperty.call(REMOTE_TOOLS, tool)) throw new Error(`This script version has no tool "${tool}".`);
+    if (running) throw new Error('Another tool is still running in the YouTube tab. Close it first.');
+    remote.list = args.list ? parsePlaylistId(args.list) : null;
+    remote.channels = args.channels || '';
+    try { await REMOTE_TOOLS[tool](); } finally { remote.list = null; remote.channels = ''; }
+    remoteSend({ op: 'done', tool });
+  }
+
+  function remoteOnMessage(ev) {
+    if (ev.source !== window || ev.origin !== location.origin) return;
+    const d = ev.data;
+    if (!d || d.ycfpWork !== 'event' || !d.from || !d.msg) return;
+    const m = d.msg;
+    if (m.op === 'hello') {
+      remote.to = d.from;
+      remoteSend({ op: 'hello', ready: !!ytcfgGet('INNERTUBE_API_KEY'), signedIn: !!ytcfgGet('LOGGED_IN'),
+        tools: Object.keys(REMOTE_TOOLS), busy: running });
+      // The website was reloaded while a tool was open: show it again.
+      const open = document.getElementById('ycfp-dialog');
+      if (open && open.open) remoteAttach(open);
+      return;
+    }
+    if (d.from !== remote.to) return; // another website tab took over
+    if (m.op === 'run') {
+      remoteRun(m.tool, m.args || {}).catch((e) => remoteSend({ op: 'error', error: e.message || String(e) }));
+    } else if (m.op === 'event') remoteEvent(m);
+    else if (m.op === 'close' && remote.dlg) remote.dlg.close();
+  }
+
+  // ------------------------------------------------------------------
   // Keep a video paused that you paused while it was still loading.
   // YouTube's player calls play() again once loading finishes (especially
   // in a freshly opened tab), overriding your pause; and before it's ready
@@ -11604,6 +12014,7 @@
     // Detect channels newly added to the bookmarks folder soon after any
     // YouTube page opens (throttled inside; needs ytcfg, hence the delay).
     setTimeout(nsAutoScan, 6000);
+    window.addEventListener('message', remoteOnMessage); // tools run from the website
     // Move songs rated on the Music Library website into their playlists.
     setTimeout(libAutoSync, 20000);
     setInterval(libAutoSync, 10 * 60 * 1000);
