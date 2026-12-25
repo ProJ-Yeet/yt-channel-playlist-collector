@@ -92,6 +92,9 @@ bookmarks, 🔤 sort folders).
 
 ## Music Library setup
 
+Step by step, with everyday use and fixes: the
+[Music Library guide](https://github.com/ProJ-Yeet/yt-music-library/blob/main/docs/GUIDE.md).
+
 🗂 Library shows how many songs are in the library and how many are waiting to move. It also
 imports your existing playlists: you map each one to a rating, and where a song is in several
 playlists the highest rating wins. It recognises VTuber songs (Hololive or any other) by channel and name, and you can untick
