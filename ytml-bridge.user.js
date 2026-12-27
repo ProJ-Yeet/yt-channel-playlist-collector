@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         YCFP Library Bridge
 // @namespace    ycfp
-// @version      1.2.0
+// @version      1.3.0
 // @description  Companion for the YouTube Channel Playlist Collector: reads and writes the Music Library database (Firestore) for it. Picks up your sign-in from the Music Library website, so ratings you set on YouTube show up there in real time.
 // @match        https://www.youtube.com/*
 // @match        https://proj-yeet.github.io/yt-music-library/*
@@ -26,14 +26,15 @@
  *    window.postMessage (protocol tag "ytmlBridge") using the Firestore
  *    REST API, refreshing the sign-in token as needed.
  *
- * Only the library documents (library/meta and library/c00..c31) can be
- * touched; the security rules on the database decide who may write.
+ * Only the library documents (library/meta and library/c00..c31), visitors'
+ * reports and the website's log can be touched; the security rules on the
+ * database decide who may write.
  */
 
 (function () {
   'use strict';
 
-  const VERSION = '1.2.0';
+  const VERSION = '1.3.0';
   const API_KEY = 'AIzaSyABlyOUW567MA3tGLzuHnQFYvDRXBUkVn0';
   const PROJECT = 'yt-music-library-794e4';
   const DOCS = `projects/${PROJECT}/databases/(default)/documents`;
@@ -277,6 +278,33 @@
       if (!ok.length) return { cleared: 0 };
       await commit(ok.map((id) => ({ delete: `${DOCS}/reports/${id}` })));
       return { cleared: ok.length };
+    },
+
+    // The website's transfer log: entries [{ id, t, w, items }] are added to
+    // private/log-… documents, split up exactly as js/log.js (packLog) there does.
+    // Adding the same entry twice leaves one.
+    async addLog({ entries }) {
+      const docs = new Map();
+      const add = (doc, at, s) => {
+        if (!docs.has(doc)) docs.set(doc, { at, list: [] });
+        docs.get(doc).list.push(s);
+      };
+      for (const e of entries || []) {
+        if (!/^\w+$/.test(e.id) || !(e.t > 0) || !Array.isArray(e.items) || !e.items.length) throw new Error('bad log entry');
+        const hour = `log-${new Date(e.t).toISOString().slice(0, 13).replace(/\D/g, '')}`;
+        const s = JSON.stringify(e);
+        if (s.length <= 20000) { add(hour, Math.floor(e.t / 3600000) * 3600000, s); continue; }
+        const parts = Math.ceil(e.items.length / 1000);
+        for (let i = 0; i < parts; i++) {
+          add(`${hour}-${e.id}-${i}`, e.t, JSON.stringify({ ...e, items: e.items.slice(i * 1000, (i + 1) * 1000), part: i, parts }));
+        }
+      }
+      await commit([...docs].map(([doc, { at, list }]) => ({
+        update: { name: `${DOCS}/private/${doc}`, fields: { logAt: toValue(at) } },
+        updateMask: { fieldPaths: ['logAt'] },
+        updateTransforms: [{ fieldPath: 'e', appendMissingElements: { values: list.map(toValue) } }],
+      })));
+      return { written: (entries || []).length };
     },
 
     // Import: replace every chunk document.

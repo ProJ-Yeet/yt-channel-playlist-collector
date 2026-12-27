@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         YouTube Channel Playlist Collector
 // @namespace    ycfp
-// @version      3.68.0
+// @version      3.69.0
 // @description  Adds a "Collect All" button on YouTube channels: gathers every upload + the "- Topic" channel's releases, skips videos already in your configured playlists, dedupes by title+duration, and adds the rest into an EXISTING playlist of your choice (or a new one). Also lets you copy any playlist into another.
 // @match        https://www.youtube.com/*
 // @match        https://*.youtube.com/*
@@ -1664,6 +1664,7 @@
   async function libFile(videoId, patch, ctx = {}) {
     await libLoad();
     let rec = lib.videos.get(videoId);
+    const before = rec && !rec.del ? libRate(rec) : '';
     if (!rec) rec = { ...(await libVideoDetails(videoId)), c: 'song', s: 3, f: '', x: Date.now() };
     const next = { ...rec, ...patch };
     delete next.z; // rated again, so it plays: no longer dead
@@ -1691,6 +1692,7 @@
     next.u = Date.now();
     lib.videos.set(videoId, next);
     await libPutVideos([videoId]);
+    if (before !== libRate(next)) libLog([libLogItem(videoId, next, before, libRate(next), !before)]);
     await libSaveMeta();
     return { key, home, leftCurrent };
   }
@@ -1936,6 +1938,7 @@
       if (gone.size) {
         await libBridge('deleteVideos', { items: [...gone.keys()].map((id) => ({ id, chunk: libChunkId(libChunkOf(id)) })) });
         for (const id of gone.keys()) lib.videos.delete(id);
+        libLog([...gone].map(([id, r]) => libLogItem(id, r, libRate(r), '', true)));
         log(`Music library: ${gone.size} of them taken off the website too.`);
       }
       await libSaveMeta();
@@ -1958,6 +1961,56 @@
       }
       if (ids.length) { await libPutVideos(ids); await libSaveMeta(); }
     } catch (e) { console.warn('[YCFP] library: could not restore ratings', e); }
+  }
+
+  // --- the website's 📜 Log ----------------------------------------------
+  // Changes made on the website are logged there; these add the ones made
+  // here, in the format of the website's js/log.js. One song: [id, title,
+  // channel, rating before, rating after, whole record when it enters or
+  // leaves the library]; '' = not in the library, '?' = waiting for review.
+  const libRate = (v) => [libBucketKey(v), ...(v.g || [])].join('+');
+  const libLogItem = (id, r, before, after, whole) => [id, r.t || '', r.a || '', before, after, ...(whole ? [r] : [])];
+  function libLog(items) {
+    const t = Date.now();
+    libBridge('addLog', { entries: [{ id: t.toString(36) + Math.random().toString(36).slice(2, 7), t, w: 'yt', items }] })
+      .catch((e) => console.warn('[YCFP] library: could not write to the website\'s log', e));
+  }
+
+  // Once: the moves already in 📜 History, from before the website had a log.
+  // Later ones are left out, since every change is logged as it is made.
+  const LIB_LOG_SINCE = 1798378020000;
+  const LIB_LOG_PAST = 'ycfp-lib-log-past';
+  async function libLogPast() {
+    if (localStorage.getItem(LIB_LOG_PAST)) return 0;
+    const plMap = libPlToBucket();
+    const review = new Set(LIB_STAGE.map(([, , id]) => id));
+    const entries = [];
+    let last = null; // { t, n, to } of the batch being put together
+    for (const e of (await evAll()).sort((a, b) => a.t - b.t)) {
+      if (e.t >= LIB_LOG_SINCE || e.restored) continue;
+      const to = e.kind === 'moved' && e.to && e.to[0] ? e.to[0].id : '';
+      const r = { ...(e.lib || lib.videos.get(e.id)) };
+      const names = { ...r, t: e.title || r.t, a: e.channel || r.a };
+      let item;
+      if (e.lib) item = libLogItem(e.id, names, libRate(e.lib), '', true);
+      else {
+        const before = review.has(e.playlistId) ? '?' : plMap.get(e.playlistId);
+        const after = plMap.get(to);
+        if (!before || !after || before === after) continue;
+        item = libLogItem(e.id, names, before, after, before === '?' && !!r.c);
+      }
+      // A big move was done in batches seconds apart: one entry again.
+      if (last && (e.t === last.t || (last.n > 1 && to === last.to && e.t - last.t < 60000))) {
+        entries[entries.length - 1].items.push(item);
+        last = { t: e.t, n: last.n + 1, to };
+      } else {
+        entries.push({ id: `p${e.t.toString(36)}${e.id}`, t: e.t, w: 'yt', items: [item] });
+        last = { t: e.t, n: 1, to };
+      }
+    }
+    if (entries.length) await libBridge('addLog', { entries });
+    localStorage.setItem(LIB_LOG_PAST, '1');
+    return entries.length;
   }
 
   function libToast(msg) {
@@ -1986,6 +2039,7 @@
       if (n) libToast(`🗂 Music library: moved ${n} song${n === 1 ? '' : 's'} into their rating's playlist.`);
       try { await libPublishStage(); } catch (e) { console.warn('[YCFP] library: could not publish review playlists', e); }
       try { await libSyncNodup(); } catch (e) { console.warn('[YCFP] library: could not share the "not duplicates" marks', e); }
+      try { await libLogPast(); } catch (e) { console.warn('[YCFP] library: could not copy the past moves to the website\'s log', e); }
       const named = await libRepairTitles();
       if (named) libToast(`🗂 Music library: ${named} song${named === 1 ? '' : 's'} saved as "[Deleted video]" got their real title back.`);
       const dead = [...await libHandleReports(), ...await libHealthTick()];

@@ -47,6 +47,7 @@ function harness({ videos = {}, buckets = {}, failAddTo = null, extra = {} } = {
     if (op === 'getAll') return JSON.parse(JSON.stringify(db));
     if (op === 'setMeta') { Object.assign(db.meta, JSON.parse(JSON.stringify(args.fields))); return {}; }
     if (op === 'putVideos') { for (const it of args.items) db.chunks[Number(it.chunk.slice(1))][it.id] = JSON.parse(JSON.stringify(it.rec)); return {}; }
+    if (op === 'addLog') { (db.log = db.log || []).push(...JSON.parse(JSON.stringify(args.entries))); return {}; }
     if (op === 'deleteVideos') { for (const it of args.items) delete db.chunks[Number(it.chunk.slice(1))][it.id]; return {}; }
     throw new Error('op ' + op);
   };`, ctx);
@@ -384,4 +385,35 @@ test('strip: a failed save shows the old rating again and does not block the nex
   assert.ok(a.on('song') && !a.on('music'));
   assert.deepEqual([a.ticks(), c.ticks()], [0, 1]);
   assert.equal(h.rec('ccccccccccc').s, 5);
+});
+
+test("the website's log: ratings made here, and past moves copied once", async () => {
+  const store = {};
+  const T = Date.UTC(2026, 10, 25);
+  const buckets = { '3-song': [{ id: 'PL_3S', name: '3★ Song', n: 5 }], '4-song': [{ id: 'PL_4S', name: '4★ Song', n: 5 }] };
+  const row = (id, t, from, to, more = {}) => ({ id, t, kind: 'moved', src: 'move', title: `T ${id}`, channel: 'A', playlistId: from, to: to ? [{ id: to }] : [], ...more });
+  const h = harness({
+    videos: { aaaaaaaaaaa: { ...RATED, s: 3, p: 'PL_3S', g: ['pop'] } }, buckets,
+    extra: {
+      localStorage: { getItem: (k) => store[k] || null, setItem: (k, v) => { store[k] = v; } },
+      evAll: async () => [
+        row('ddddddddddd', T + 9e6, 'PLXFF7ObRPc2Q', 'PL_4S'), // out of New batch
+        row('bbbbbbbbbbb', T, 'PL_3S', 'PL_4S'), row('ccccccccccc', T, 'PL_3S', 'PL_4S'), row('eeeeeeeeeee', T + 5000, 'PL_3S', 'PL_4S'),
+        row('fffffffffff', T + 8e6, 'PL_3S', '', { kind: 'removed', src: 'library', lib: { ...RATED, s: 3, p: 'PL_3S' } }),
+        row('ggggggggggg', T + 8.5e6, 'PL_other', 'PL_4S'), // not from the library
+        row('hhhhhhhhhhh', Date.now() + 1e6, 'PL_3S', 'PL_4S'), // logged as it was made
+      ],
+    },
+  });
+  await h.run(`libFile('aaaaaaaaaaa', { s: 4 })`);
+  assert.equal(h.db.log.length, 1);
+  assert.deepEqual([h.db.log[0].w, h.db.log[0].items.map((i) => i.slice(3))], ['yt', [['3-song+pop', '4-song+pop']]]);
+  await h.run(`libFile('aaaaaaaaaaa', { s: 4 })`); // no change, no entry
+  assert.equal(h.db.log.length, 1);
+  assert.equal(await h.run('libLogPast()'), 3);
+  const past = h.db.log.slice(1);
+  assert.deepEqual(Array.from(past, (e) => Array.from(e.items, (i) => `${i[0][0]} ${i[3]}>${i[4]}`).join(', ')),
+    ['b 3-song>4-song, c 3-song>4-song, e 3-song>4-song', 'f 3-song>', 'd ?>4-song']);
+  assert.equal(past[1].items[0][5].s, 3);
+  assert.equal(await h.run('libLogPast()'), 0);
 });

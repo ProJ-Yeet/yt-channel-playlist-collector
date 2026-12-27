@@ -2,6 +2,10 @@
 
 Version-by-version notes for the YouTube Channel Playlist Collector. The overview is in [README.md](README.md).
 
+## v3.69.0
+
+Music library: ratings made on YouTube, and songs the clean-up tools take out, are written to the website's new **📜 Log**, where they can be searched, changed, undone and redone. The moves already in 📜 History are copied there once, on the first auto-sync. Needs Library Bridge 1.3.0 (addLog).
+
 ## v3.68.0
 
 The tools run from the Music Library website too (its 🧰 Tools button). The website asks the Bookmarks Mover extension (**v1.5.0**, reload it in `brave://extensions`) for a background YouTube tab, and this script's dialog is shown there.
