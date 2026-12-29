@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         YouTube Channel Playlist Collector
 // @namespace    ycfp
-// @version      3.69.0
+// @version      3.70.0
 // @description  Adds a "Collect All" button on YouTube channels: gathers every upload + the "- Topic" channel's releases, skips videos already in your configured playlists, dedupes by title+duration, and adds the rest into an EXISTING playlist of your choice (or a new one). Also lets you copy any playlist into another.
 // @match        https://www.youtube.com/*
 // @match        https://*.youtube.com/*
@@ -1290,7 +1290,7 @@
   // [id, name, letter, description]. Pop is a tag on the site now (v.g), not a category.
   const LIB_CATS = [
     ['song', 'Song', 'S', 'Normal songs'], ['slow', 'Slow', 'Sl', 'Slow tempo songs'],
-    ['soft', 'Soft', 'So', 'Soothing songs without a beat'],
+    ['soft', 'Soft', 'So', 'Soothing songs without a beat'], ['acoustic', 'Acoustic', 'A', 'Songs with acoustic instruments, like guitar or piano'],
     ['music', 'Music', 'M', 'Instrumental'], ['relax', 'Relax', 'R', 'Instrumental BGM'],
     ['lofi', 'Lofi', 'Lo', 'Instrumental BGM with beats'], ['electric', 'Electric', 'E', 'EDM'], ['epic', 'Epic', 'Ep', 'Epic music'],
     ['minecraft', 'Minecraft', 'Mc', 'Minecraft parodies'], ['hololive', 'Hololive', 'H', 'Hololive (any VTuber) originals/covers'],
@@ -5502,6 +5502,7 @@
     .ycfp-rate .ycfp-rate-cat[data-c="electric"] { --ycfp-c: #0ea5c6; }
     .ycfp-rate .ycfp-rate-cat[data-c="classical"] { --ycfp-c: #a07a2c; }
     .ycfp-rate .ycfp-rate-cat[data-c="soft"] { --ycfp-c: #c77dba; }
+    .ycfp-rate .ycfp-rate-cat[data-c="acoustic"] { --ycfp-c: #d9822b; }
     .ycfp-rate .ycfp-rate-cat[data-c="vocaloid"] { --ycfp-c: #22b5a8; }
     .ycfp-rate .ycfp-rate-cat[data-c="rock"] { --ycfp-c: #c4452b; }
     .ycfp-rate .ycfp-rate-cat[data-c="epic"] { --ycfp-c: #b8401f; }

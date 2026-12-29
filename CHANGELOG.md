@@ -2,6 +2,10 @@
 
 Version-by-version notes for the YouTube Channel Playlist Collector. The overview is in [README.md](README.md).
 
+## v3.70.0
+
+Music library: new vocal category **Acoustic** (songs with acoustic instruments, like guitar or piano), letter **A** on the rating strip. Its playlists ("4★ Acoustic" and so on) are made when their first song arrives.
+
 ## v3.69.0
 
 Music library: ratings made on YouTube, and songs the clean-up tools take out, are written to the website's new **📜 Log**, where they can be searched, changed, undone and redone. The moves already in 📜 History are copied there once, on the first auto-sync. Needs Library Bridge 1.3.0 (addLog).

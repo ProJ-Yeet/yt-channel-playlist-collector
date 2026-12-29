@@ -70,6 +70,7 @@ const SONGS = { '4-song': [{ id: 'PL_S1', name: 'Songs', n: 5000 }, { id: 'PL_S3
 test('bucket names and next playlist names', () => {
   const h = harness();
   assert.equal(h.run(`libBucketName('3-relax-L')`), '3★ Relax · Long');
+  assert.equal(h.run(`libBucketName('4-acoustic')`), '4★ Acoustic');
   assert.equal(h.run(`libNextName('4-song', [{ name: 'Songs 3' }])`), 'Songs 4');
   assert.equal(h.run(`libNextName('3-epic', [{ name: 'Epic' }])`), 'Epic 2');
   assert.equal(h.run(`libNextName('4-soft-L', [])`), '4★ Soft · Long');

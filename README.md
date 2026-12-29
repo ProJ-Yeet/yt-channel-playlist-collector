@@ -44,7 +44,7 @@ keys or quotas.
 ## What it does
 
 **Rating strip.** Every video gets a small strip. The category letters are on top (S Song,
-M Music, R Relax, Sl Slow, E Electric, C Classical, P Pop, Ro Rock, Ep Epic, Mc Minecraft,
+M Music, R Relax, Sl Slow, A Acoustic, E Electric, C Classical, P Pop, Ro Rock, Ep Epic, Mc Minecraft,
 H Hololive, which takes any VTuber), and the stars, **L** (Long) and **2nd** (Secondary) are below. One click files the
 song:
 
