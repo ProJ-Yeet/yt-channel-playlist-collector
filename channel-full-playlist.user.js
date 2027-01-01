@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         YouTube Channel Playlist Collector
 // @namespace    ycfp
-// @version      3.70.0
+// @version      3.71.0
 // @description  Adds a "Collect All" button on YouTube channels: gathers every upload + the "- Topic" channel's releases, skips videos already in your configured playlists, dedupes by title+duration, and adds the rest into an EXISTING playlist of your choice (or a new one). Also lets you copy any playlist into another.
 // @match        https://www.youtube.com/*
 // @match        https://*.youtube.com/*
@@ -677,6 +677,13 @@
     return false;
   }
 
+  // "1.2M views" → 1200000, "No views" → 0, anything else → null.
+  const parseViews = (t) => {
+    if (/^no views$/i.test(t)) return 0;
+    const m = /^([\d.,]+)\s?([KMB]?) views?$/i.exec(t || '');
+    return m ? Math.round(parseFloat(m[1].replace(/,/g, '')) * ({ K: 1e3, M: 1e6, B: 1e9 }[m[2].toUpperCase()] || 1)) : null;
+  };
+
   // "1:02:03" → 3723 seconds; anything non-duration-shaped → 0
   const parseDurationText = (t) => {
     t = (t || '').trim();
@@ -944,6 +951,7 @@
       // the duration and channel disappear, and isPlayable goes false. The
       // flag is what the archive uses to notice the death (see deadKind).
       if (ent && v.isPlayable === false) ent.dead = true;
+      if (ent) ent.views = parseViews(v.videoInfo && v.videoInfo.runs && v.videoInfo.runs[0].text);
     }
     for (const lv of deepCollect(root, 'lockupViewModel')) {
       if (!lv || !lv.contentId) continue;
@@ -969,8 +977,12 @@
         channel = (t && (typeof t.content === 'string' ? t.content : textOf(t))) || '';
         chEp = deepFind(partRows[0][0], 'browseEndpoint');
       }
-      push(lv.contentId, title, seconds, deepFind(lv, 'setVideoId'),
+      const ent = push(lv.contentId, title, seconds, deepFind(lv, 'setVideoId'),
         lv.contentType === 'LOCKUP_CONTENT_TYPE_SHORT', channel, st.live, st.upcoming, chEp);
+      // The view count is in a later row ("1.2M views • 3 years ago").
+      if (ent) {
+        ent.views = partRows.slice(1).flat().map((p) => parseViews(p && p.text && p.text.content)).find((n) => n != null) ?? null;
+      }
     }
     // Newer Shorts-grid UI (channels whose uploads playlist renders as a
     // grid of Shorts instead of the classic row list — seen on channels
@@ -1570,11 +1582,19 @@
     return ids;
   }
 
+  // The website sorts by views: the counts are on the playlist pages the dead
+  // check reads anyway, so they are saved from there, one text per playlist.
+  async function libSaveViews(pid, vids) {
+    const known = vids.filter((v) => v.views != null);
+    if (known.length) await libBridge('putViews', { pid, list: known.map((v) => `${v.id}:${v.views}`).join(',') });
+  }
+
   // Read one library playlist (unavailable videos shown), confirm which of
   // its songs are really dead, take those out and record them.
   async function libCheckPlaylist(pl, log = () => {}, guard = null) {
     const vids = await readWithUnavailable({ id: pl.id, title: pl.name }, log, guard || (() => {}), true);
     if (vids.partial) { log(`⚠ ${pl.name}: YouTube did not hand over the whole playlist — skipped this time.`); return []; }
+    try { await libSaveViews(pl.id, vids); } catch (e) { log(`⚠ ${pl.name}: could not save the view counts (${e.message || e}).`); }
     const suspects = vids.filter((v) => (deadKind(v) || vids.hiddenEntries.has(v))
       && lib.videos.has(v.id) && !lib.videos.get(v.id).z);
     const dead = [];

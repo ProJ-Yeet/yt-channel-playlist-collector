@@ -2,6 +2,10 @@
 
 Version-by-version notes for the YouTube Channel Playlist Collector. The overview is in [README.md](README.md).
 
+## v3.71.0
+
+Music library: view counts for the website's new **Most views** / **Fewest views** sorting. They are read off the playlist pages the dead-song check already goes through (one playlist per auto-sync, each every 3 days), so nothing extra is asked of YouTube. 🗂 Library → 🪦 Check all for dead songs gets them all at once. They are as rounded as YouTube shows them (1.2M). Needs Library Bridge 1.4.0 (putViews).
+
 ## v3.70.0
 
 Music library: new vocal category **Acoustic** (songs with acoustic instruments, like guitar or piano), letter **A** on the rating strip. Its playlists ("4★ Acoustic" and so on) are made when their first song arrives.

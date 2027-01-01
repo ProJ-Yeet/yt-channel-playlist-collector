@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         YCFP Library Bridge
 // @namespace    ycfp
-// @version      1.3.0
+// @version      1.4.0
 // @description  Companion for the YouTube Channel Playlist Collector: reads and writes the Music Library database (Firestore) for it. Picks up your sign-in from the Music Library website, so ratings you set on YouTube show up there in real time.
 // @match        https://www.youtube.com/*
 // @match        https://proj-yeet.github.io/yt-music-library/*
@@ -26,15 +26,15 @@
  *    window.postMessage (protocol tag "ytmlBridge") using the Firestore
  *    REST API, refreshing the sign-in token as needed.
  *
- * Only the library documents (library/meta and library/c00..c31), visitors'
- * reports and the website's log can be touched; the security rules on the
- * database decide who may write.
+ * Only the library documents (library/meta, library/views and
+ * library/c00..c31), visitors' reports and the website's log can be
+ * touched; the security rules on the database decide who may write.
  */
 
 (function () {
   'use strict';
 
-  const VERSION = '1.3.0';
+  const VERSION = '1.4.0';
   const API_KEY = 'AIzaSyABlyOUW567MA3tGLzuHnQFYvDRXBUkVn0';
   const PROJECT = 'yt-music-library-794e4';
   const DOCS = `projects/${PROJECT}/databases/(default)/documents`;
@@ -260,6 +260,13 @@
       for (const k of keys) f[k] = toValue(fields[k]);
       await commit([{ update: { name: docName('meta'), fields: f }, updateMask: { fieldPaths: keys.map(seg) } }]);
       return { written: keys.length };
+    },
+
+    // One playlist's view counts, as the text 'videoId:count,…', into library/views.
+    async putViews({ pid, list }) {
+      if (!/^[\w-]+$/.test(pid) || !/^[\w-]{11}:\d+(,[\w-]{11}:\d+)*$/.test(list)) throw new Error('bad view counts');
+      await commit([{ update: { name: docName('views'), fields: { v: toValue({ [pid]: list }) } }, updateMask: { fieldPaths: [`v.${seg(pid)}`] } }]);
+      return { written: 1 };
     },
 
     // Visitors' "this video looks dead" reports (owner only): [{ id, why, at }].

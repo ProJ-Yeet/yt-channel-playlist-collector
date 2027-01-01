@@ -47,6 +47,7 @@ function harness({ videos = {}, buckets = {}, failAddTo = null, extra = {} } = {
     if (op === 'getAll') return JSON.parse(JSON.stringify(db));
     if (op === 'setMeta') { Object.assign(db.meta, JSON.parse(JSON.stringify(args.fields))); return {}; }
     if (op === 'putVideos') { for (const it of args.items) db.chunks[Number(it.chunk.slice(1))][it.id] = JSON.parse(JSON.stringify(it.rec)); return {}; }
+    if (op === 'putViews') { (db.views = db.views || {})[args.pid] = args.list; return {}; }
     if (op === 'addLog') { (db.log = db.log || []).push(...JSON.parse(JSON.stringify(args.entries))); return {}; }
     if (op === 'deleteVideos') { for (const it of args.items) delete db.chunks[Number(it.chunk.slice(1))][it.id]; return {}; }
     throw new Error('op ' + op);
@@ -154,10 +155,10 @@ test('an unused same-name copy is dropped from the playlist chain', async () => 
 
 // Dead songs: a suspect is only removed when a logged-out player call says it
 // is really gone; then it leaves the playlist and stays on record with z.
-function deadHarness(players) {
+function deadHarness(players, views = {}) {
   const vid = (t) => ({ t, a: 'x', d: 200, c: 'song', s: 4, f: '', p: 'PL_S3' });
   const videos = { aaaaaaaaaa1: vid('deleted one'), aaaaaaaaaa2: vid('plays fine'), aaaaaaaaaa3: vid('blocked here'), aaaaaaaaaa4: vid('age gate'), aaaaaaaaaa5: vid('healthy') };
-  const entries = Object.keys(videos).map((id) => ({ id, dead: id === 'aaaaaaaaaa1' }));
+  const entries = Object.keys(videos).map((id) => ({ id, dead: id === 'aaaaaaaaaa1', views: views[id] ?? null }));
   const hidden = new Set(entries.filter((e) => ['aaaaaaaaaa2', 'aaaaaaaaaa3', 'aaaaaaaaaa4'].includes(e.id)));
   const read = Object.assign(entries.slice(), { hiddenEntries: hidden });
   return harness({
@@ -196,6 +197,18 @@ test('only confirmed dead songs are taken out and kept on record', async () => {
   assert.equal(h.rec('aaaaaaaaaa3').z.pn, '4★ Song 3');
   for (const id of ['aaaaaaaaaa2', 'aaaaaaaaaa4', 'aaaaaaaaaa5']) assert.equal(h.rec(id).z, undefined, id);
   assert.equal(h.db.meta.buckets['4-song'][0].n, 3);
+});
+
+test('the dead check saves the view counts it read', async () => {
+  const h = deadHarness({}, { aaaaaaaaaa2: 1200000, aaaaaaaaaa5: 0 });
+  await h.run('libLoad(true)');
+  await h.run(`libCheckPlaylist({ id: 'PL_S3', name: '4★ Song 3' })`);
+  assert.deepEqual({ ...h.db.views }, { PL_S3: 'aaaaaaaaaa2:1200000,aaaaaaaaaa5:0' });
+  // None read (another page language, an older layout): nothing is overwritten.
+  const none = deadHarness({});
+  await none.run('libLoad(true)');
+  await none.run(`libCheckPlaylist({ id: 'PL_S3', name: '4★ Song 3' })`);
+  assert.equal(none.db.views, undefined);
 });
 
 test('dead songs are not moved by the sync, and rating one again revives it', async () => {
